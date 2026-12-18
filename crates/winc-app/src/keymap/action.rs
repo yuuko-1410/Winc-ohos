@@ -29,6 +29,8 @@ pub enum Action {
     GoToTypeDefinition,
     /// 在 C/C++/Objective-C 头文件与源文件之间切换。
     SwitchHeaderSource,
+    /// 切换到同一目录中与当前文件主名相同的文件。
+    GoToRelatedFile,
     OpenLink,
     FindReferences,
     GoBack,
@@ -87,6 +89,8 @@ pub enum Action {
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
+    /// 固定或取消固定当前标签。
+    TogglePinTab,
     ReopenClosed,
     NextTab,
     PreviousTab,
@@ -248,6 +252,8 @@ pub enum Action {
     JumpToBracket,
     TransformToUppercase,
     TransformToLowercase,
+    /// 切换选中文本或光标所在词的大小写。
+    TransformToggleCase,
     TransformToTitlecase,
     SortLinesAscending,
     SortLinesDescending,
@@ -392,6 +398,8 @@ pub enum Action {
     PreviousDiffFile,
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
+    /// 打开差异对应的工作区文件，定位到当前查看的位置。
+    DiffOpenSource,
     GitShowChanges,
     /// 打开「未提交的更改」标签：所有未提交的更改按文件依次排在一个标签里。
     GitShowAllChanges,
@@ -461,6 +469,8 @@ pub enum Action {
     GitSelectionHistory,
     GitBlame,
     ShowCommit,
+    /// 打开提交视图并聚焦改动文件列表。
+    GitFocusChanges,
     GitRevertChange,
     ToggleTerminal,
     /// 显示或隐藏终端面板，与焦点位置无关。
@@ -607,6 +617,7 @@ impl Action {
             Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
+            | Self::DiffOpenSource
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition

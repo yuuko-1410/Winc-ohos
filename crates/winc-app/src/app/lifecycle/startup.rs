@@ -191,12 +191,15 @@ impl App {
                 picker: Default::default(),
                 context_menu: None,
                 menu_button: None,
+                #[cfg(target_os = "macos")]
+                native_menu: None,
+                #[cfg(target_os = "macos")]
+                next_native_menu: 0,
                 tooltip: Default::default(),
                 color_picker: None,
                 swatch_hits: Default::default(),
             },
             text_content_w: 0.0,
-            preview_tab: None,
             startup_file: None,
             clipboard: Default::default(),
             snippet: None,
@@ -227,6 +230,7 @@ impl App {
                 loads: Default::default(),
                 file_work: Default::default(),
                 compares: Default::default(),
+                related: None,
                 ordered: None,
             },
             history: crate::app::workspace::History {
@@ -293,6 +297,7 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
+        app.load_changelists_from_state();
         app.prepare_remote_servers(true);
         app
     }

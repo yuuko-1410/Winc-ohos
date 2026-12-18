@@ -1302,6 +1302,7 @@ impl Winc {
         };
         let mut editor = Editor::default();
         editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+        editor.set_indent_defaults(config.insert_spaces, config.tab_width);
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config, fonts, template.themes);
         app.watch_git_output();
@@ -1378,6 +1379,12 @@ impl ApplicationHandler<Envelope> for Winc {
                 *self.shared.update_state.borrow_mut() = state;
                 for slot in &mut self.windows {
                     slot.app.request_redraw();
+                }
+            }
+            // Windows 的每个窗口都会收到系统广播，门户则只发一次。
+            UserEvent::SystemThemeChanged(theme) if cfg!(windows) => {
+                if let Some(app) = self.recipient(envelope.to) {
+                    app.system_theme_changed(theme);
                 }
             }
             UserEvent::SystemThemeChanged(theme) => {

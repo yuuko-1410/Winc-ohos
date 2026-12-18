@@ -31,6 +31,7 @@ impl App {
             Setting::VimFindBar => self.config.vim_find_bar == Some(true),
             Setting::VimRelativeNumber => self.config.vim_relative_number == Some(true),
             Setting::VimYankHighlight => self.config.vim_yank_highlight != Some(0),
+            Setting::InsertSpaces => self.config.insert_spaces != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
             Setting::AlignColumns => self.config.align_columns != Some(false),
             Setting::WholeLines => self.config.whole_lines == Some(true),
@@ -187,6 +188,7 @@ impl App {
             Setting::VimRelativeNumber => self.config.vim_relative_number = Some(on),
             // 关闭记为 0 毫秒，打开恢复默认的时长。
             Setting::VimYankHighlight => self.config.vim_yank_highlight = (!on).then_some(0),
+            Setting::InsertSpaces => self.config.insert_spaces = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
             Setting::AlignColumns => {
                 self.config.align_columns = Some(on);
@@ -335,6 +337,11 @@ impl App {
             .clock(super::animation::SWITCH_SLIDE)
             .filter(|_| visible)
             .map(|clock| (setting, clock));
+        if setting == Setting::InsertSpaces {
+            self.editor
+                .set_indent_defaults(self.config.insert_spaces, self.config.tab_width);
+            self.refresh_language_defaults();
+        }
         if setting == Setting::WordWrap {
             self.word_wrap_changed();
         }
@@ -377,7 +384,7 @@ impl App {
         }
         // 关闭预览标签时，现有的预览标签成为普通标签。
         if setting == Setting::PreviewOnClick && !on {
-            self.preview_tab = None;
+            self.retain_preview_tabs(|_| false);
         }
         // 关掉以后不再沿用：之后再打开时从下一次关闭窗口开始记录。
         if setting == Setting::RestoreWindow && !on {

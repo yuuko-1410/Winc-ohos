@@ -165,6 +165,10 @@ pub fn run() {
         .as_deref()
         .map(Config::load_with_source)
         .unwrap_or_default();
+    // 在初始化 NSApplication 之前把界面语言同步到 AppleLanguages，使系统面板、菜单与 Sparkle 一致；
+    // 须在确定界面语言之前，跟随系统时系统语言不再含上次写入的值。
+    #[cfg(target_os = "macos")]
+    macos::sync_apple_languages(config.language.unwrap_or_default());
     let locale = config.language.unwrap_or_default().resolve();
     set_locale(locale);
     winc_core::movement::set_word_separators(config.word_separators.as_deref());
@@ -189,6 +193,7 @@ pub fn run() {
     // 在创建窗口之前读入文件，使第一帧即可显示内容。
     let mut editor = Editor::default();
     editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+    editor.set_indent_defaults(config.insert_spaces, config.tab_width);
 
     // 最近打开的目录和上次的现场。测量时不读也不写：测量对象只能是命令行给出的样本文件，
     // 且样本目录不能进入用户的最近列表。
@@ -287,7 +292,8 @@ pub fn run() {
     // 没有命令行目标时恢复上次的现场；没有现场则显示开始页。上次打开的是项目时，窗口建好后按
     // 项目文件打开（见 `App::open_folder_now`）。只给出文件、文件在上次退出时开着的某个目录里
     // 时同样恢复，恢复的是那个目录（见 `launch_home`），文件开在其中；不在其中时恢复上次没有
-    // 打开目录的窗口中的标签（见 `standalone_at_launch`）。
+    // 打开目录的窗口中的标签（见 `standalone_at_launch`）。只给出一个有现场的目录时恢复该目录
+    // 的现场。
     let home = launch_home(&state, &args);
     let standalone = (home.is_none())
         .then(|| standalone_at_launch(&state, &config, &args, &editor, &opened))
@@ -301,7 +307,10 @@ pub fn run() {
     let session = (restore && last_project.is_none())
         .then(|| state.session_for(last?))
         .flatten()
-        .filter(|session| open_session_folder(&mut editor, session));
+        .filter(|session| {
+            editor.root() == Some(session.folder.as_path())
+                || open_session_folder(&mut editor, session)
+        });
     if session.is_none()
         && last_project.is_none()
         && let Some(home) = &home
@@ -741,17 +750,32 @@ pub(crate) fn standalone_at_launch<'a>(
     Some(standalone)
 }
 
+/// 只给出一个本机目录且有它上次的现场时，返回该目录，启动时恢复其现场。
+///
 /// 只给出本机的文件时，上次退出时开着、包含第一个文件的目录或项目文件（`State::last` 和
 /// `State::others` 中的一项，连同加入其中的附加目录）；有几个时取最里面的。没有时返回 `None`。
 ///
 /// 启动时打开它而不是单独打开文件，与已在运行时把文件交给开着所在目录的窗口一致。
 pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
     use app::workspace::project::{is_project, project_folders};
+    if args.one_off() || args.add {
+        return None;
+    }
+    if let [target] = args.targets.as_slice()
+        && !winc_backend::is_remote(&target.path)
+        && winc_backend::fs::is_dir(&target.path)
+    {
+        if !args.diffs.is_empty() || !args.merges.is_empty() {
+            return None;
+        }
+        let folder = winc_editor::given_path(&target.path);
+        return state.session_for(&folder).map(|_| folder);
+    }
     let file = |path: &Path| {
         !winc_backend::is_remote(path) && !winc_backend::fs::is_dir(path) && !is_project(path)
     };
     let first = args.targets.first()?;
-    if args.one_off() || args.add || !args.targets.iter().all(|t| file(&t.path)) {
+    if !args.targets.iter().all(|t| file(&t.path)) {
         return None;
     }
     let real = winc::real_path(&first.path);

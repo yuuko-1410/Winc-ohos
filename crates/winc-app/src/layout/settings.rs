@@ -21,9 +21,9 @@ mod parts;
 mod plugins;
 mod required;
 pub(crate) use plugins::{
-    CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_SETTING_INDENT,
-    PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed, PluginPageRow,
-    PluginRunsListed, PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue,
+    CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
+    PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed,
+    PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue,
     plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect,
     plugin_search_rect, provides_layout, shown_lines,
 };
@@ -79,6 +79,8 @@ pub enum Setting {
     HttpResponseBeside,
     /// Tab 宽度。
     TabWidth,
+    /// 按 Tab 键时使用空格替代制表符（`editor.insertSpaces`）。
+    InsertSpaces,
     /// 标签数量上限（`editor.maxTabs`）。
     MaxTabs,
     /// 自动保存。
@@ -517,18 +519,18 @@ pub enum Setting {
     /// 没有安装插件时的说明。
     PluginsEmpty,
     /// 没有安装插件时的入门操作。
-    PluginStarter(PluginStarter),
-    /// 请求加载社区插件列表。
+    PluginStarter,
+    /// 请求加载插件列表。
     CommunityLoad,
-    /// 刷新社区插件列表。
+    /// 刷新插件列表。
     CommunityRefresh,
-    /// 社区插件列表加载中或空列表提示。
+    /// 插件列表加载中或空列表提示。
     CommunityStatus,
-    /// 社区插件列表加载失败与重试按钮。
+    /// 插件列表加载失败与重试按钮。
     CommunityRetry,
-    /// 社区插件列表中的第几项仓库。
+    /// 官方列表中的第几项插件。
     CommunityPlugin(usize),
-    /// 社区插件列表访问 GitHub 接口所用的令牌，保存在系统凭据存储中。
+    /// 读取 GitHub 仓库说明所用的令牌，保存在系统凭据存储中。
     GithubToken,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,

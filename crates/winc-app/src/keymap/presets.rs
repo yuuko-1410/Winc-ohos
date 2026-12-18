@@ -292,6 +292,13 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["alt+shift+cmd+v"],
         &["ctrl+alt+shift+v"],
     ),
+    // 切换选中文本或光标所在词的大小写（与 IDEA 的 Toggle Case 快捷键一致）。
+    row(
+        TransformToggleCase,
+        Editor,
+        &["shift+cmd+u"],
+        &["ctrl+shift+u"],
+    ),
     // 日志视图中刷新提交日志、分支、工作树与未提交的更改（焦点在日志视图外时不生效）。
     row(GitRefreshLog, Editor, &["cmd+r"], &["f5"]),
     // 两套方案在 macOS 上都用 ⌃⌘F，与菜单栏「窗口」菜单中的「进入全屏幕」相同。Windows、Linux
@@ -368,6 +375,12 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(GoToImplementation, Editor, &["alt+cmd+b"], &["ctrl+alt+b"]),
     row(GoToSupertypes, Editor, &["cmd+u"], &["ctrl+u"]),
     row(SwitchHeaderSource, Editor, &["alt+o"], &["alt+o"]),
+    row(
+        GoToRelatedFile,
+        Editor,
+        &["ctrl+cmd+up"],
+        &["ctrl+alt+home"],
+    ),
     row(
         GoToTypeDefinition,
         Editor,
@@ -483,6 +496,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
     row(NextDifference, Editor, &["f7"], &["f7"]),
     row(PreviousDifference, Editor, &["shift+f7"], &["shift+f7"]),
+    row(DiffOpenSource, Editor, &["cmd+down"], &["f4"]),
     row(
         NextDiffFile,
         Editor,
@@ -545,7 +559,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     ),
     row(ShowFiles, Global, &["cmd+1"], &["alt+1"]),
     row(ShowOutline, Global, &["cmd+7"], &["alt+7"]),
-    row(GitShowChanges, Global, &["cmd+0"], &["alt+0"]),
+    row(GitFocusChanges, Global, &["cmd+0"], &["alt+0"]),
     row(ShowCommit, Global, &["cmd+k"], &["ctrl+k"]),
     row(GitShowLog, Global, &["cmd+9"], &["alt+9"]),
     row(GitRewordCommit, Editor, &["f2"], &["f2"]),
@@ -649,6 +663,12 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(GoToDefinition, Editor, &["f12"], &["f12"]),
     row(GoToImplementation, Editor, &["cmd+f12"], &["ctrl+f12"]),
     row(SwitchHeaderSource, Editor, &["alt+o"], &["alt+o"]),
+    row(
+        GoToRelatedFile,
+        Editor,
+        &["ctrl+cmd+up"],
+        &["ctrl+alt+home"],
+    ),
     row(FindReferences, Editor, &["shift+f12"], &["shift+f12"]),
     row(Undo, Editor, &["cmd+z"], &["ctrl+z"]),
     row(Redo, Editor, &["shift+cmd+z"], &["ctrl+y", "ctrl+shift+z"]),

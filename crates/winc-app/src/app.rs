@@ -221,9 +221,16 @@ pub enum UserEvent {
     /// 应用内更新的状态发生变化。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     UpdateState(crate::winc::UpdateState),
-    /// X11、Wayland 上系统的深浅色外观变了，交给每个窗口（见 `crate::color_scheme`）。
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    /// X11、Wayland 上系统的深浅色外观变了（见 `crate::color_scheme`），或 Windows 上系统设置
+    /// 变化后读到了当前的外观。门户通知全部窗口，Windows 只通知收到消息的窗口。
+    #[cfg_attr(
+        not(any(windows, all(unix, not(target_os = "macos")))),
+        allow(dead_code)
+    )]
     SystemThemeChanged(Theme),
+    /// 其他程序把文件拖进窗口的进展，由窗口自己的放下目标发出（见 `crate::windows::FileDrop`）。
+    #[cfg(windows)]
+    FileDrag(crate::windows::FileDrag),
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),
@@ -261,10 +268,14 @@ pub enum UserEvent {
     PluginRemove(PathBuf),
     /// 后台已完成插件目录中的操作。
     PluginOperation(Box<Result<plugins::PluginOperation, String>>),
+    /// 安装前重新取得的索引，先应用撤销记录，再下载归档。
+    PluginRegistryLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成插件 Git 仓库克隆和校验。
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
-    /// 用户已同意向 GitHub 请求社区插件列表。
+    /// 用户已同意从 Winc 官方获取插件列表。
     CommunityPluginsAllowed,
+    /// 用户确认安装指定的已弃用版本。
+    InstallDeprecated(String, String),
     /// 后台已完成社区插件列表的获取和解析。
     CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成从 Git 安装的插件的更新检查。
@@ -278,6 +289,9 @@ pub enum UserEvent {
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
+    /// 延后弹出的 macOS 系统菜单（右键菜单或目录菜单）已关闭，参数是弹出时分配的序号。
+    #[cfg(target_os = "macos")]
+    NativeMenuClosed(u64),
     /// 菜单栏的命令菜单中选中一项，参数是菜单项的编号（见 `App::run_command_menu`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     CommandMenu(isize),
@@ -445,6 +459,8 @@ pub enum UserEvent {
     GitMergeSides,
     /// 后台已取得日志的一批提交、一个提交的详情或一个文件的差异。
     GitLog,
+    /// 从图形界面启动时，已取得首次启动终端所需的登录环境。
+    TerminalEnvironment,
     /// 终端的辅助进程发来了消息。
     Terminal,
     /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：为真时关掉它所在的整个标签。
@@ -521,6 +537,8 @@ pub enum UserEvent {
     Compared,
     /// 文件树中两个文件的比较已在后台完成。
     FilesCompared,
+    /// 后台已找出与当前文件相关的下一个文件。
+    RelatedFound,
     /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
     ReplaceAllConfirmed(usize),
 }
@@ -651,6 +669,15 @@ enum Drag {
     Select {
         by_word: bool,
         origin: (usize, usize),
+    },
+    /// 无修饰键的单击拖选：按住 `⇧⌥` 时改为从按下处框选一列，松开后回到普通拖选。
+    ///
+    /// `origin` 是按下处的字符偏移，`units` 是按下处的（行，显示列），`columns` 表示当前是否
+    /// 处于列选择。
+    SelectSwitch {
+        origin: usize,
+        units: (usize, usize),
+        columns: bool,
     },
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
@@ -826,6 +853,7 @@ impl Drag {
         matches!(
             self,
             Drag::Select { .. }
+                | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
                 | Drag::ColumnClick { .. }
@@ -985,8 +1013,6 @@ pub struct App {
     pub(crate) overlays: input::Overlays,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
-    /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。
-    preview_tab: Option<winc_editor::DocumentId>,
     /// 启动时新建的未命名文件；是否仍可替换见 [`App::startup_file_index`]。
     startup_file: Option<winc_editor::DocumentId>,
 
@@ -1157,6 +1183,7 @@ impl App {
             UserEvent::GitBase => self.poll_bases(),
             UserEvent::GitOperated => self.poll_branch_ops(),
             UserEvent::RemoteConnected => self.poll_remote(),
+            UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::RemoteListed => self.poll_remote_listings(),
             UserEvent::FolderListed => self.poll_folder_levels(),
             UserEvent::LinkFolderListed => self.poll_link_folders(),
@@ -1183,6 +1210,7 @@ impl App {
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
+            UserEvent::RelatedFound => self.poll_related_file(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }
@@ -1285,7 +1313,11 @@ impl App {
     /// 按住鼠标时切换到其他应用不会收到松开事件；若不结束拖动，切回后即使未按键，
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
+        if let Some(alert) = &mut self.overlays.alert {
+            alert.armed = None;
+        }
         self.cancel_tree_drag();
+        self.cancel_commit_drag();
         self.cancel_tab_drag();
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();

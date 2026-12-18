@@ -280,6 +280,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     suggest::draw_suggest(app, frame);
     draw_tree_drag(app, frame);
+    draw_commit_drag(app, frame);
     draw_tab_drag(app, frame);
 
     // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
@@ -444,6 +445,19 @@ fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     } else {
         draw_file_icon(frame, p, (icon_x + 1.5, cy), &drag.name, card);
     }
+}
+
+/// 绘制变更列表中正在拖动的文件跟随鼠标的小卡片，复用 [`draw_move_card`] 与文件树拖动一致。
+fn draw_commit_drag(app: &App, frame: &mut Frame<'_>) {
+    let Some(drag) = app.commit_dragging() else {
+        return;
+    };
+    let name = match drag.paths.len() {
+        1 => ellipsize(frame, &drag.name, app.fonts.ui, 240.0),
+        n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
+    };
+    let (card, icon_x, cy) = draw_move_card(app, frame, &name);
+    draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &drag.name, card);
 }
 
 /// 绘制拖出标签栏的标签跟随鼠标的小卡片，样式同拖动文件树条目时的卡片。
@@ -757,11 +771,12 @@ fn draw_empty_state(
     top + block
 }
 
-/// 在 `rect` 内垂直居中绘制一段字号为 `size`、没有小写字母的界面文本，返回文本末尾的 x 坐标。
+/// 在 `rect` 内垂直居中绘制一段字号为 `size`、由纯大写字母或数字组成的界面文本，返回文本末尾的
+/// x 坐标。
 ///
-/// 用于独自放在小框里的快捷键（⌘⇧F）、项目首字母、数字：按大写字母的高度居中（数字与大写字母
-/// 等高）。在一行内与普通文字并列的文本（状态栏、查找条的计数）以及含中日韩文字的文本（「双击」、
-/// 姓名首字）仍用 [`label`]，按其视觉中心居中。
+/// 仅对纯 ASCII 大写字母/数字（项目首字母 `WI`、纯数字计数徽标等）按大写字母高度居中；含小写
+/// 字母、快捷键符号（`⌘`、`⇧`、`↑`）、标点或中日韩文字时统一走 [`ui_baseline`]，按视觉中心居中，
+/// 避免带下伸部的符号或文字在键帽/徽标内偏下。
 fn caps_label(
     frame: &mut Frame<'_>,
     app: &App,
@@ -771,12 +786,15 @@ fn caps_label(
     color: Color,
     clip: Rect,
 ) -> f32 {
-    // U+2E80 起是中日韩部首、假名、表意文字和谚文；快捷键符号（⌘、⇧、→）都在它之前。
-    let baseline = if text.chars().any(|c| c >= '\u{2E80}') {
-        ui_baseline(app, rect, size)
-    } else {
+    let pure_caps = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    let baseline = if pure_caps {
         let cap = app.metrics.ui.cap_height * size / app.fonts.ui;
         (rect.y + rect.h / 2.0 + cap / 2.0).round()
+    } else {
+        ui_baseline(app, rect, size)
     };
     frame.text(Font::ui(size), (x, baseline), text, color, clip)
 }
@@ -1400,7 +1418,7 @@ fn draw_keycap(app: &App, frame: &mut Frame<'_>, row: Rect, key: &str, clip: Rec
     );
     frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, clip);
     let size = app.fonts.ui_small;
-    caps_label(
+    label(
         frame,
         app,
         size,

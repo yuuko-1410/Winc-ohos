@@ -9,6 +9,7 @@ cmd-go-to-implementation = 转到实现
 cmd-go-to-supertypes = 转到父级类型
 cmd-go-to-declaration = 转到声明
 cmd-switch-header-source = 切换头文件/源文件
+cmd-go-to-related-file = 转到相关文件
 cmd-go-to-type-definition = 转到类型定义
 cmd-open-link = 打开链接
 cmd-find-references = 查找引用
@@ -46,6 +47,7 @@ cmd-save-all = 全部保存
 cmd-close-tab = 关闭标签页
 cmd-close-other-tabs = 关闭其他标签页
 cmd-close-all-tabs = 关闭所有标签页
+cmd-toggle-pin-tab = 切换固定标签页
 cmd-reopen-closed = 重新打开关闭的标签页
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分
@@ -174,6 +176,7 @@ cmd-column-select-right = 列选择：向右
 cmd-jump-to-bracket = 转到括号
 cmd-transform-to-uppercase = 转换为大写
 cmd-transform-to-lowercase = 转换为小写
+cmd-transform-toggle-case = 切换大小写
 cmd-transform-to-titlecase = 转换为词首字母大写
 cmd-sort-lines-ascending = 按升序排列行
 cmd-sort-lines-descending = 按降序排列行
@@ -280,6 +283,7 @@ cmd-next-diff-file = 下一个文件
 cmd-previous-diff-file = 上一个文件
 cmd-toggle-diff-layout = 切换差异单栏视图
 cmd-git-show-changes = Git：显示差异
+cmd-diff-open-source = 差异：转到源文件
 cmd-git-show-all-changes = Git：显示未提交的更改
 cmd-git-toggle-combined-diff = Git：切换合并差异视图
 cmd-changes-show-diff = Git：显示选中文件的差异
@@ -318,6 +322,7 @@ cmd-git-compare-with-previous = Git：与上一版本比较
 cmd-git-selection-history = Git：显示所选代码的历史
 cmd-git-blame = Git：逐行追溯
 cmd-show-commit = Git：提交…
+cmd-git-focus-changes = Git：聚焦改动列表
 cmd-git-revert-change = Git：回滚光标处的更改
 cmd-toggle-terminal = 聚焦或隐藏终端
 cmd-toggle-terminal-panel = 终端：显示或隐藏面板
@@ -392,6 +397,7 @@ cmd-cli-usage =
       winc                  恢复上次打开的目录
       winc .                打开当前目录
       winc 文件:行[:列]     打开文件并转到指定行，也可写范围（文件:10-20）
+      winc 文件 行 [列]     跳到指定行和列，数字与已有文件或目录同名时按路径打开
       winc 新文件           打开尚不存在的文件，保存时创建
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）

@@ -9,6 +9,7 @@ cmd-go-to-implementation = 前往實作
 cmd-go-to-supertypes = 前往父型別
 cmd-go-to-declaration = 前往宣告
 cmd-switch-header-source = 切換標頭檔/原始檔
+cmd-go-to-related-file = 移至相關檔案
 cmd-go-to-type-definition = 前往型別定義
 cmd-open-link = 開啟連結
 cmd-find-references = 查詢引用
@@ -46,6 +47,7 @@ cmd-save-all = 全部儲存
 cmd-close-tab = 關閉分頁
 cmd-close-other-tabs = 關閉其他分頁
 cmd-close-all-tabs = 關閉所有分頁
+cmd-toggle-pin-tab = 切換固定分頁
 cmd-reopen-closed = 重新開啟關閉的分頁
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分
@@ -174,6 +176,7 @@ cmd-column-select-right = 列選擇：向右
 cmd-jump-to-bracket = 前往括號
 cmd-transform-to-uppercase = 轉換為大寫
 cmd-transform-to-lowercase = 轉換為小寫
+cmd-transform-toggle-case = 切換大小寫
 cmd-transform-to-titlecase = 轉換為詞首字母大寫
 cmd-sort-lines-ascending = 按升序排列行
 cmd-sort-lines-descending = 按降序排列行
@@ -280,6 +283,7 @@ cmd-next-diff-file = 下一個檔案
 cmd-previous-diff-file = 上一個檔案
 cmd-toggle-diff-layout = 切換差異單欄檢視
 cmd-git-show-changes = Git：顯示差異
+cmd-diff-open-source = 差異：移至來源檔案
 cmd-git-show-all-changes = Git：顯示未提交的更改
 cmd-git-toggle-combined-diff = Git：切換合併差異檢視
 cmd-changes-show-diff = Git：顯示選取檔案的差異
@@ -318,6 +322,7 @@ cmd-git-compare-with-previous = Git：與上一版本比較
 cmd-git-selection-history = Git：顯示所選程式碼的歷史
 cmd-git-blame = Git：逐行追溯
 cmd-show-commit = Git：提交…
+cmd-git-focus-changes = Git：聚焦變更清單
 cmd-git-revert-change = Git：回滾游標處的更改
 cmd-toggle-terminal = 聚焦或隱藏終端機
 cmd-toggle-terminal-panel = 終端機：顯示或隱藏面板
@@ -392,6 +397,7 @@ cmd-cli-usage =
       winc                  恢復上次開啟的目錄
       winc .                開啟目前目錄
       winc 檔案:行[:列]     開啟檔案並前往指定行，也可寫範圍（檔案:10-20）
+      winc 檔案 行 [列]     前往指定行與列，數字與現有檔案或目錄同名時按路徑開啟
       winc 新檔案           開啟尚不存在的檔案，儲存時建立
       winc ssh://主機/目錄 [ssh://主機/檔案:行[:列]]
                             開啟遠端主機上的目錄和其中的檔案（需要啟用遠端模組）

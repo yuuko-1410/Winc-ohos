@@ -40,6 +40,7 @@ impl App {
         let controls = (old.render_control_characters != new.render_control_characters)
             .then_some(new.render_control_characters);
         let defaults = old.tab_width != new.tab_width
+            || old.insert_spaces != new.insert_spaces
             || old.word_wrap != new.word_wrap
             || old.editor_rulers != new.editor_rulers
             || old.format_on_save != new.format_on_save;
@@ -58,6 +59,10 @@ impl App {
         let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
         let language = old.language != new.language;
+        #[cfg(target_os = "macos")]
+        if language && self.window.handle.is_some() {
+            crate::macos::sync_apple_languages(new.language.unwrap_or_default());
+        }
         // 窗口字体同步。
         let glyph_language =
             language && crate::set_locale(new.language.unwrap_or_default().resolve());
@@ -114,6 +119,11 @@ impl App {
         if let Some(width) = tab_width {
             self.editor.tab_width = width;
             self.ensure_caret_visible();
+        }
+        if old.tab_width != self.config.tab_width || old.insert_spaces != self.config.insert_spaces
+        {
+            self.editor
+                .set_indent_defaults(self.config.insert_spaces, self.config.tab_width);
         }
         if old.app_icon != self.config.app_icon {
             self.app_icon_changed();
@@ -270,11 +280,23 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            crate::macos::relocalize_app_menu();
+            crate::macos::relocalize_window_menus();
+        }
         if self.plugins_enabled() {
             self.relocalize_plugins();
-            self.relocalize_community();
+            self.refresh_community_view();
+            self.settings.community_readme_cache.clear();
             self.settings.local_readme_cache.clear();
-            self.settings.community_overview_cache.clear();
+            self.ensure_market_detail();
+            if self.settings.open
+                && self.settings.selected.page() == crate::layout::SettingsPage::Plugins
+                && self.settings.listed.plugin_tab == crate::layout::PluginTab::Installed
+            {
+                self.ensure_local_plugin_readme(self.settings.listed.selected_installed);
+            }
             self.settings.plugin_md_layout = None;
         }
         if !self.settings.open {

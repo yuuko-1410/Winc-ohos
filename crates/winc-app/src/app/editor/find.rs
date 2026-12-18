@@ -131,14 +131,9 @@ impl App {
             if let Some(read) = view.read_selection {
                 let (a, b) = read.range;
                 highlight_seed(&view.side(read.side).text, Selection::new(a, b))
-            } else if let Some(path) = view.new.path.as_deref().filter(|_| view.editing) {
-                self.editor
-                    .documents
-                    .iter()
-                    .find(|doc| doc.path.as_deref() == Some(path))
-                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             } else {
-                None
+                self.diff_editing_doc(view)
+                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             }
         } else if doc.shows_text() {
             highlight_seed(doc.text(), doc.selection)
@@ -820,6 +815,12 @@ impl App {
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
+            PromptKind::NewChangelist { root, move_paths } => {
+                self.create_changelist(root, &input, move_paths, false);
+            }
+            PromptKind::RenameChangelist { root, id } => {
+                self.rename_changelist(root, id, &input);
+            }
             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
                 self.vim_prompt_submit(&input);
             }

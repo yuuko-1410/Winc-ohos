@@ -15,11 +15,15 @@ struct Index {
   @State imeY: number = 0;
   @State imeWidth: number = 2;
   @State imeHeight: number = 18;
-  @State imeText: string = '';
   @State pastePrompt: boolean = false;
-  // Whether the input method is currently composing (preedit) text. Tracked from the
-  // previewText argument of onChange; while composing, editing keys belong to the IME.
+  // Whether the input method is currently composing (preedit) text. Tracked from
+  // PreviewText / printable key events; while composing, editing keys belong to the IME.
   private imeComposing: boolean = false;
+  // Approximate number of composition units tracked locally for IMEs whose preview text is
+  // not delivered through onChange (the system IME may draw composition text itself).
+  private imeTrackedKeys: number = 0;
+  // Whether Winc is currently drawing a preedit supplied by PreviewText.value.
+  private previewShown: boolean = false;
   private imeController: TextInputController = new TextInputController();
 
   private openPicker(request: string): void {
@@ -66,8 +70,9 @@ struct Index {
 
   private isPrintableKey(event: KeyEvent): boolean {
     const code = event.keyCode;
-    // Digits 0-9, star/pound, letters A-Z and comma/period.
-    if (code >= 2000 && code <= 2044) {
+    // Digits 0-9, star/pound; letters A-Z and comma/period. Deliberately exclude
+    // 2012-2016 (arrow keys, Enter), which also fall inside the 2000-2044 range.
+    if ((code >= 2000 && code <= 2011) || (code >= 2017 && code <= 2044)) {
       return true;
     }
     // Space and punctuation keys.
@@ -91,6 +96,13 @@ struct Index {
       (code >= 2012 && code <= 2015);
   }
 
+  private resetImeComposition(): void {
+    this.imeComposing = false;
+    this.imeTrackedKeys = 0;
+    this.previewShown = false;
+    native.setComposing(0);
+  }
+
   private handleImeKey(event: KeyEvent): boolean {
     const ctrl = event.getModifierKeyState !== undefined &&
       event.getModifierKeyState(['Ctrl']);
@@ -98,14 +110,38 @@ struct Index {
       event.getModifierKeyState(['Shift']);
     const alt = event.getModifierKeyState !== undefined &&
       event.getModifierKeyState(['Alt']);
-    console.info(`winc-ime preime key=${event.keyCode} type=${event.type} comp=${this.imeComposing} ctrl=${ctrl} alt=${alt}`);
     if (this.isModifierKey(event.keyCode)) {
       return false;
     }
     if (this.imeComposing && this.isCompositionKey(event.keyCode)) {
+      if (event.type === KeyType.Down) {
+        if (event.keyCode === 2055 && !this.previewShown && this.imeTrackedKeys > 0) {
+          // Backspace edits the IME composition. Once the last unit is gone, return to
+          // normal Winc handling so the next Backspace deletes document/terminal text.
+          this.imeTrackedKeys -= 1;
+          if (this.imeTrackedKeys === 0) {
+            this.resetImeComposition();
+            native.imePreedit('');
+          }
+        } else if (event.keyCode === 2070) {
+          // Escape cancels the composition.
+          this.resetImeComposition();
+          native.imePreedit('');
+        }
+      }
       return false;
     }
     if (!ctrl && !alt && this.isPrintableKey(event)) {
+      if (event.type === KeyType.Down) {
+        // The key goes to the system IME. Mark composition active in case this IME
+        // composes without reporting PreviewText; if it commits immediately, onChange
+        // clears the state right away.
+        this.imeComposing = true;
+        if (!this.previewShown) {
+          this.imeTrackedKeys += 1;
+        }
+        native.setComposing(1);
+      }
       return false;
     }
     let modifiers = 0;
@@ -119,35 +155,6 @@ struct Index {
       modifiers |= 4;
     }
     native.keyEvent(event.keyCode, event.type === KeyType.Down ? 0 : 1, modifiers);
-    return true;
-  }
-
-  private handleImeEvent(event: KeyEvent): boolean {
-    const ctrl = event.getModifierKeyState !== undefined &&
-      event.getModifierKeyState(['Ctrl']);
-    const shift = event.getModifierKeyState !== undefined &&
-      event.getModifierKeyState(['Shift']);
-    const alt = event.getModifierKeyState !== undefined &&
-      event.getModifierKeyState(['Alt']);
-    console.info(`winc-ime keyevent key=${event.keyCode} type=${event.type} comp=${this.imeComposing} ctrl=${ctrl} alt=${alt}`);
-    if (this.isModifierKey(event.keyCode)) {
-      return false;
-    }
-    if (!ctrl && !alt && this.isPrintableKey(event)) {
-      return false;
-    }
-    let modifiers = 0;
-    if (ctrl) {
-      modifiers |= 1;
-    }
-    if (shift) {
-      modifiers |= 2;
-    }
-    if (alt) {
-      modifiers |= 4;
-    }
-    native.keyEvent(event.keyCode, event.type === KeyType.Down ? 0 : 1, modifiers);
-    event.stopPropagation();
     return true;
   }
 
@@ -200,25 +207,38 @@ struct Index {
   }
 
   private handleImeChange(value: string, preview?: PreviewText): void {
-    // previewText carries the uncommitted composition (pinyin/candidates); value is only
-    // the text that was actually committed to the field.
-    console.info(`winc-ime change value=${JSON.stringify(value)} preview=${JSON.stringify(preview?.value ?? '')} active=${this.imeActive}`);
-    if (preview !== undefined) {
-      // PreviewText may be present with an empty value after deleting the last
-      // composing character; keep the composition active so Backspace/Delete stay
-      // with the IME instead of deleting Winc's content or orphaning the candidate bubble.
+    // previewText carries uncommitted composition (pinyin/candidates). Some IMEs do
+    // not report preview updates through onChange at all and only deliver the final
+    // committed value, so commit whenever value is non-empty even if preview is empty.
+    if (preview !== undefined && preview.value.length > 0) {
       this.imeComposing = true;
+      this.previewShown = true;
+      this.imeTrackedKeys = 0;
       native.imePreedit(preview.value);
       native.setComposing(1);
       return;
     }
-    this.imeComposing = false;
-    native.setComposing(0);
     if (value.length > 0) {
+      this.resetImeComposition();
       native.imeCommit(value);
       this.clearImeField();
-    } else {
+      return;
+    }
+    // An empty update is normally the result of clearImeField() after a commit.
+    // Clear the native preedit if one was displayed, but do not re-enable composing.
+    if (this.previewShown) {
+      this.previewShown = false;
       native.imePreedit('');
+    }
+  }
+
+  private requestImeFocus(): void {
+    if (!this.imeActive || this.pastePrompt) {
+      return;
+    }
+    try {
+      this.getUIContext().getFocusController().requestFocus('wincIme');
+    } catch (_e) {
     }
   }
 
@@ -254,13 +274,12 @@ struct Index {
       this.handleSystemAction(request);
     });
     native.setImeListener((state: string): void => {
-      console.info(`winc-ime state=${state}`);
       const parts = state.split('|');
       const active = parts.length >= 5 && parts[0] === '1';
       const wasActive = this.imeActive;
       if (!active) {
-        this.imeComposing = false;
-        native.setComposing(0);
+        this.resetImeComposition();
+        native.imePreedit('');
       }
       this.imeActive = active;
       if (parts.length >= 5) {
@@ -298,6 +317,12 @@ struct Index {
         .width('100%')
         .height('100%')
         .focusable(true)
+        .focusOnTouch(false)
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down && this.imeActive && !this.pastePrompt) {
+            this.requestImeFocus();
+          }
+        })
         .onAxisEvent((event?: AxisEvent) => {
           if (event === undefined || event.action === AxisAction.NONE) {
             return;
@@ -321,15 +346,22 @@ struct Index {
           );
         })
 
-      TextInput({ text: this.imeText, controller: this.imeController })
+      // Hidden IME bridge. It must never intercept pointer/touch events intended for
+      // the XComponent; all input is handled by Winc. It stays programmatically focusable.
+      TextInput({ controller: this.imeController })
         .id('wincIme')
         .focusable(true)
+        .focusOnTouch(false)
         .type(InputType.Normal)
         .enablePreviewText(true)
+        .showUnderline(false)
+        .selectionMenuHidden(true)
+        .padding(0)
+        .borderRadius(0)
         .position({ x: this.imeActive ? this.imeX : -4000, y: this.imeActive ? this.imeY : -4000 })
         .width(this.imeActive ? this.imeWidth : 1)
         .height(this.imeActive ? this.imeHeight : 1)
-        .hitTestBehavior(this.imeActive ? HitTestMode.Default : HitTestMode.None)
+        .hitTestBehavior(HitTestMode.None)
         .backgroundColor('#00000000')
         .fontColor('#00000000')
         .caretColor('#00000000')
@@ -337,14 +369,15 @@ struct Index {
           this.handleImeChange(value, preview);
         })
         .onEditChange((isEditing: boolean): void => {
-          console.info(`winc-ime editChange editing=${isEditing} comp=${this.imeComposing}`);
           if (!isEditing && this.imeComposing) {
-            this.imeComposing = false;
-            native.setComposing(0);
+            this.resetImeComposition();
             native.imePreedit('');
           }
         })
-        .onSubmit((): void => {
+        .onSubmit((_enterKey: EnterKeyType, event: SubmitEvent): void => {
+          // Keep the hidden input focused/editable after Enter; otherwise ArkUI dismisses
+          // the keyboard and drops the input connection, breaking subsequent IME input.
+          event.keepEditableState();
           // Enter while composing confirms the candidate in the IME; don't also insert a
           // newline in the editor.
           if (this.imeComposing) {
@@ -355,6 +388,13 @@ struct Index {
         })
         .onKeyPreIme((event: KeyEvent): boolean => {
           return this.handleImeKey(event);
+        })
+        .onBlur((): void => {
+          if (this.imeActive && !this.pastePrompt) {
+            setTimeout((): void => {
+              this.requestImeFocus();
+            }, 0);
+          }
         })
 
       if (this.pastePrompt) {

@@ -42,7 +42,9 @@ void _Unwind_SetGR(void *c, int i, unsigned long v) { (void)c; (void)i; (void)v;
 void _Unwind_SetIP(void *c, unsigned long v) { (void)c; (void)v; }
 unsigned long _Unwind_GetCFA(void *c) { (void)c; return 0; }
 C
-"$OHOS_NDK/llvm/bin/clang" -c -fPIC -fvisibility=hidden -o "$stubs/unwind.o" "$stubs/unwind.c"
+# Compile the stub with the same cross target/sysroot as the Rust linker; on x86_64 CI hosts
+# the NDK clang defaults to the host architecture otherwise.
+"$root/ohos/scripts/ohos-clang.sh" -c -fPIC -fvisibility=hidden -o "$stubs/unwind.o" "$stubs/unwind.c"
 "$OHOS_NDK/llvm/bin/llvm-ar" rcs "$stubs/libunwind.a" "$stubs/unwind.o"
 
 old="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS:-${RUSTFLAGS:-}}"

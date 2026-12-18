@@ -1,0 +1,131 @@
+name: Release · HarmonyOS unsigned HAP
+
+# Build an unsigned HarmonyOS HAP on forks and attach it to the matching GitHub Release.
+# The official DEEIX-AI/Winc repository is skipped so its signed desktop release pipeline is
+# untouched. Manual runs accept an existing tag.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "v*.*.*-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach the unsigned HAP to"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ohos-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned HarmonyOS HAP
+    if: github.repository != 'DEEIX-AI/Winc' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/dalongzhuazi/harmonyos-ci:api26r@sha256:07433d62987065c0423025abeeb9ae35eabd21f7394b109ae6c9d74e679c41b1
+    env:
+      DEVECO_SDK_HOME: /opt/command-line-tools/sdk
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+
+      - name: Verify tag matches VERSION
+        run: |
+          set -euo pipefail
+          version="$(node release/common/version.mjs)"
+          if [ "$RELEASE_TAG" != "v$version" ]; then
+            echo "::error::tag $RELEASE_TAG does not match VERSION v$version"
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: |
+          apt-get update -o Dpkg::Use-Pty=0
+          apt-get install -y --no-install-recommends -o Dpkg::Use-Pty=0 \
+            build-essential pkg-config
+
+      - name: Install Rust OHOS toolchain
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | head -n 1)"
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup target add aarch64-unknown-linux-ohos --toolchain "$toolchain"
+          rustup default "$toolchain"
+
+      - name: Build unsigned HAP
+        env:
+          OHOS_UNSIGNED: "1"
+        run: |
+          set -euo pipefail
+          bash release/ohos/package.sh
+          find release/out/ohos -maxdepth 1 -type f -name 'Winc-*.hap*' -print
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winc-ohos-unsigned-hap
+          path: |
+            release/out/ohos/Winc-*.hap
+            release/out/ohos/Winc-*.hap.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Attach unsigned HAP to GitHub Release
+    needs: build
+    if: github.repository != 'DEEIX-AI/Winc' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: winc-ohos-unsigned-hap
+          path: dist
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(dist/Winc-*.hap dist/Winc-*.hap.sha256)
+          if [ ${#assets[@]} -lt 1 ]; then
+            echo "::error::no HAP artifact downloaded"
+            exit 1
+          fi
+          notes="$(mktemp)"
+          cat > "$notes" <<NOTE
+          ## Unsigned HarmonyOS HAP
+
+          Built automatically from \`$RELEASE_TAG\`.
+
+          - Unsigned arm64 HAP for HarmonyOS API 26.
+          - Requires signing with DevEco Studio or \`hap-sign-tool\` before installing on a device.
+          - Includes the ArkTS app and the Rust native library \`libwinc_ohos.so\`.
+          NOTE
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --title "Winc $RELEASE_TAG" \
+              --notes-file "$notes" \
+              --verify-tag
+          fi

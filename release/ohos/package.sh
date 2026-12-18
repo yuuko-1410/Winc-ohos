@@ -11,7 +11,9 @@ version="$(node release/common/version.mjs)"
 product="${OHOS_PRODUCT:-default}"
 mode="${OHOS_BUILD_MODE:-debug}"
 out="${OHOS_OUT_DIR:-$root/release/out/ohos}"
+unsigned="${OHOS_UNSIGNED:-0}"
 devecocli="${DEVECOCLI:-}"
+hvigorw="${HVIGORW:-}"
 
 fail() { echo "package-ohos: $*" >&2; exit 1; }
 
@@ -26,17 +28,65 @@ if [[ -z "$devecocli" ]]; then
     fi
   done
 fi
-[[ -x "$devecocli" ]] || fail "devecocli not found; set DEVECOCLI or install HarmonyOS command line tools"
+if [[ -z "$devecocli" ]]; then
+  if [[ -z "$hvigorw" ]]; then
+    hvigorw="$(command -v hvigorw || true)"
+  fi
+  if [[ -z "$hvigorw" ]]; then
+    for candidate in "$HOME/.harmonybrew/bin/hvigorw" "/opt/command-line-tools/bin/hvigorw"; do
+      if [[ -x "$candidate" ]]; then
+        hvigorw="$candidate"
+        break
+      fi
+    done
+  fi
+fi
+if [[ -z "$devecocli" && -z "$hvigorw" ]]; then
+  fail "neither devecocli nor hvigorw found; set DEVECOCLI/HVIGORW or install HarmonyOS command line tools"
+fi
+# Avoid executability checks failing on wrappers invoked by relative PATH entries.
+if [[ -n "$devecocli" && ! -x "$devecocli" && ! -f "$devecocli" ]]; then
+  fail "devecocli not runnable: $devecocli"
+fi
 
 if [[ "${OHOS_SKIP_RUST:-0}" != "1" ]]; then
   "$root/ohos/build-rust.sh"
 fi
 
-# Keep the HAP's displayed version in sync with VERSION while packaging, then restore the file.
+# Keep the HAP's displayed version in sync with VERSION while packaging, then restore all
+# temporary project edits when the script exits.
 app_json="$root/ohos/AppScope/app.json5"
-backup="$(mktemp)"
-cp "$app_json" "$backup"
-trap 'cp "$backup" "$app_json"; rm -f "$backup"' EXIT
+profile="$root/ohos/build-profile.json5"
+template="$root/release/ohos/build-profile.unsigned.json5"
+app_backup="$(mktemp)"
+cp "$app_json" "$app_backup"
+profile_backup=""
+profile_created=0
+if [[ "$unsigned" == "1" ]]; then
+  [[ -f "$template" ]] || fail "missing unsigned build profile template: $template"
+  if [[ -f "$profile" ]]; then
+    profile_backup="$(mktemp)"
+    cp "$profile" "$profile_backup"
+  else
+    profile_created=1
+  fi
+  cp "$template" "$profile"
+else
+  [[ -f "$profile" ]] || fail "ohos/build-profile.json5 is missing; create a local signing profile or set OHOS_UNSIGNED=1"
+fi
+cleanup() {
+  cp "$app_backup" "$app_json"
+  rm -f "$app_backup"
+  if [[ "$unsigned" == "1" ]]; then
+    if [[ "$profile_created" == "1" ]]; then
+      rm -f "$profile"
+    elif [[ -n "$profile_backup" ]]; then
+      cp "$profile_backup" "$profile"
+      rm -f "$profile_backup"
+    fi
+  fi
+}
+trap cleanup EXIT
 node -e '
 const fs = require("fs");
 const file = process.argv[1];
@@ -54,14 +104,30 @@ fs.writeFileSync(file, text);
 
 (
   cd "$root/ohos"
-  "$devecocli" build --product "$product" --modules entry --build-mode "$mode"
+  if [[ -n "$devecocli" ]]; then
+    "$devecocli" build --product "$product" --modules entry --build-mode "$mode"
+  else
+    if command -v ohpm >/dev/null 2>&1; then
+      ohpm install --all
+    fi
+    "$hvigorw" assembleHap --mode module \
+      -p "module=entry@$product" \
+      -p "product=$product" \
+      -p "buildMode=$mode" \
+      --no-daemon --stacktrace
+  fi
 )
 
-hap="$root/ohos/entry/build/$product/outputs/$product/entry-default-signed.hap"
-if [[ ! -f "$hap" ]]; then
-  hap="$(find "$root/ohos/entry/build" -type f -name 'entry-default-signed.hap' -print | head -n 1 || true)"
+if [[ "$unsigned" == "1" ]]; then
+  hap_name="entry-default-unsigned.hap"
+else
+  hap_name="entry-default-signed.hap"
 fi
-[[ -n "$hap" && -f "$hap" ]] || fail "signed HAP not found under ohos/entry/build"
+hap="$root/ohos/entry/build/$product/outputs/$product/$hap_name"
+if [[ ! -f "$hap" ]]; then
+  hap="$(find "$root/ohos/entry/build" -type f -name "$hap_name" -print | head -n 1 || true)"
+fi
+[[ -n "$hap" && -f "$hap" ]] || fail "HAP not found under ohos/entry/build ($hap_name)"
 
 if command -v unzip >/dev/null 2>&1; then
   unzip -l "$hap" | grep -q 'libs/arm64-v8a/libwinc_ohos.so' \
@@ -69,11 +135,22 @@ if command -v unzip >/dev/null 2>&1; then
 fi
 
 mkdir -p "$out"
-dest="$out/Winc-$version-ohos-arm64.hap"
+if [[ "$version" == *ohos* ]]; then
+  platform="arm64"
+else
+  platform="ohos-arm64"
+fi
+if [[ "$unsigned" == "1" ]]; then
+  platform="$platform-unsigned"
+fi
+dest="$out/Winc-$version-$platform.hap"
 cp -f "$hap" "$dest"
 echo "packaged $dest ($(du -h "$dest" | cut -f1))"
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$dest"
+  (cd "$out" && sha256sum "$(basename "$dest")" > "$(basename "$dest").sha256")
 elif command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 "$dest"
+  (cd "$out" && shasum -a 256 "$(basename "$dest")" > "$(basename "$dest").sha256")
+fi
+if [[ -f "$dest.sha256" ]]; then
+  cat "$dest.sha256"
 fi

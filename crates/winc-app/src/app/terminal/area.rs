@@ -445,7 +445,9 @@ impl App {
         &mut self,
         documents: &[DocumentId],
     ) -> bool {
-        if self.window.handle.is_none() || self.config.terminal_confirm_close == Some(false) {
+        if (self.window.handle.is_none() && !cfg!(target_env = "ohos"))
+            || self.config.terminal_confirm_close == Some(false)
+        {
             return false;
         }
         let busy = self.terminal.groups.iter().enumerate().any(|(at, group)| {

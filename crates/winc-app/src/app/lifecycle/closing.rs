@@ -356,7 +356,8 @@ impl App {
         };
 
         // 没有窗口（测试中）时不弹出，由测试直接回答（`answer_save_prompt`）。
-        if self.window.handle.is_none() {
+        // HarmonyOS 的窗口由 ArkUI XComponent 提供，没有 winit handle，但仍然可以显示应用内提示框。
+        if self.window.handle.is_none() && !cfg!(target_env = "ohos") {
             return;
         }
         let buttons = vec![

@@ -7,7 +7,7 @@
 //! 随到随读，释放时通知远端结束它。远端不等读取就持续发送，尚未读取的部分留在本机的内存中，
 //! 上限同样是 [`MAX_OUTPUT`]。
 
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -49,6 +49,12 @@ enum Source {
     },
     /// 远端主机上的命令。
     Remote(BufReader<winc_backend::remote::Running>),
+    /// HarmonyOS 融合子系统命令：一次性取回输出后按记录读取。
+    Buffered {
+        reader: BufReader<Cursor<Vec<u8>>>,
+        stderr: Vec<u8>,
+        code: Option<i32>,
+    },
 }
 
 /// 从 `reader` 读取以 `separator` 结尾的记录追加到 `out`，直到读够 `count` 条或输出结束
@@ -101,6 +107,28 @@ impl Stream {
     ) -> Result<Self, RunError> {
         if cancel.is_cancelled() {
             return Err(RunError::Cancelled);
+        }
+        #[cfg(target_env = "ohos")]
+        if super::is_ohos_git(command) {
+            let timeout = Duration::from_secs(600);
+            let result = super::run_ohos(
+                command,
+                Vec::new(),
+                timeout,
+                cancel,
+                None,
+                [super::MAX_OUTPUT; 2],
+            )
+            .ok_or_else(|| RunError::Spawn(io::Error::other("missing OHOS runner")))?;
+            let output = result?;
+            return Ok(Self {
+                source: Source::Buffered {
+                    reader: BufReader::new(Cursor::new(output.stdout)),
+                    stderr: output.stderr,
+                    code: output.status.code(),
+                },
+                eof: false,
+            });
         }
         if let Some(dir) = command.get_current_dir()
             && winc_backend::is_remote(dir)
@@ -165,6 +193,20 @@ impl Stream {
     ) -> Result<(Vec<u8>, bool), StreamError> {
         let mut out = Vec::new();
         let (child, stdout, stderr, cancel) = match &mut self.source {
+            Source::Buffered {
+                reader,
+                stderr,
+                code,
+            } => {
+                let failed = read_some(reader, separator, count, &mut out, &mut self.eof);
+                if let Some(e) = failed {
+                    return Err(StreamError::Run(RunError::Spawn(e)));
+                }
+                if self.eof && *code != Some(0) {
+                    return Err(StreamError::Exited(stderr.clone()));
+                }
+                return Ok((out, self.eof));
+            }
             Source::Local {
                 child,
                 stdout,

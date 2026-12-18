@@ -6,9 +6,9 @@
 //! resulting snapshot is presented by `libwinc_ohos.so` through the XComponent NativeWindow.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cpui_render::{Color, Renderer, Snapshot};
@@ -29,6 +29,19 @@ thread_local! {
     static PENDING_PICKS: RefCell<Vec<Pick>> = const { RefCell::new(Vec::new()) };
     static PENDING_SYSTEM_ACTIONS: RefCell<Vec<OhosSystemAction>> =
         const { RefCell::new(Vec::new()) };
+}
+
+/// Events sent from background threads back to the single HarmonyOS window.
+static OHOS_EVENTS: Mutex<VecDeque<crate::winc::Envelope>> =
+    Mutex::new(VecDeque::new());
+
+/// Queue an event and wake the ArkTS UI thread so it calls `tick`.
+pub(crate) fn queue_user_event(envelope: crate::winc::Envelope) {
+    OHOS_EVENTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push_back(envelope);
+    crate::ohos_wake();
 }
 
 /// A system action requested by Winc's shared code and executed by the ArkTS host.
@@ -96,6 +109,7 @@ pub struct OhosHost {
 impl OhosHost {
     /// Creates the host, loads persisted configuration/state and restores the previous session.
     pub fn new(_files_dir: &str) -> Option<Self> {
+        crate::ohos_git::install();
         winc_config::set_settings_sections(winc_lsp::settings_section);
 
         // Interface language follows the device locale unless configured.
@@ -195,7 +209,14 @@ impl OhosHost {
         }
         let themes = Arc::new(themes);
 
-        let mut app = App::new(editor, None, Bench::from_env(), config, fonts, themes);
+        let mut app = App::new(
+            editor,
+            Some(crate::winc::WindowProxy::ohos()),
+            Bench::from_env(),
+            config,
+            fonts,
+            themes,
+        );
         // The XComponent frame callback fires on every display refresh, so redraw animations and
         // smooth scrolling on every frame instead of being limited by a 60 Hz timer.
         app.frame.frame_interval = Duration::from_millis(4);
@@ -297,6 +318,21 @@ impl OhosHost {
         self.app.relayout();
         self.app.clamp_scroll();
         self.app.frame.dirty = true;
+    }
+
+    /// Processes events queued by background threads on the UI thread.
+    pub fn poll_events(&mut self) {
+        loop {
+            let event = OHOS_EVENTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            let Some(envelope) = event else {
+                break;
+            };
+            self.app.handle_event(envelope.event);
+            self.app.settle_focus();
+        }
     }
 
     /// Advances Winc's timers/animations and redraws when needed. Returns true when a new frame

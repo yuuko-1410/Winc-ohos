@@ -22,6 +22,10 @@ pub use process::{
     BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
     capture_background, capture_listing,
 };
+#[cfg(target_env = "ohos")]
+pub use process::{
+    OhosCommand, OhosError, OhosErrorKind, OhosOutput, OhosRunner, set_ohos_runner,
+};
 
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};

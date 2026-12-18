@@ -72,6 +72,8 @@ pub use app::ohos::{OhosHost, OhosSystemAction};
 #[cfg(target_env = "ohos")]
 mod ohos_fusion;
 #[cfg(target_env = "ohos")]
+mod ohos_git;
+#[cfg(target_env = "ohos")]
 pub use ohos_fusion::{
     FusionConfig, configured as fusion_configured, config_path as fusion_config_path,
     known_hosts_path as fusion_known_hosts_path, load as load_fusion_config,

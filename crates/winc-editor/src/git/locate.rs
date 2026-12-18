@@ -29,6 +29,22 @@ impl Git {
     ///
     /// 同 [`Git::find`]；设置的程序不存在或不能运行时返回 [`Unavailable::NotFound`]。
     pub fn find_with(shell: &Shell, program: Option<&str>) -> Result<Git, Unavailable> {
+        #[cfg(target_env = "ohos")]
+        {
+            // HarmonyOS 的 Git 命令经纯 Rust SSH 在融合开发引擎中运行，不依赖本机 git。
+            let _ = program;
+            return Ok(Git {
+                program: PathBuf::from("git"),
+                msys: false,
+                local: true,
+                shell: shell.clone(),
+                trust: Arc::default(),
+                askpass: None,
+                identity: Arc::default(),
+            });
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
         let custom = program.map(str::trim).filter(|text| !text.is_empty());
         let found = match custom {
             Some(text) => {
@@ -55,6 +71,7 @@ impl Git {
             askpass: None,
             identity: Arc::default(),
         })
+        }
     }
 }
 

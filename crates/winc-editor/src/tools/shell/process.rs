@@ -1,12 +1,13 @@
 //! 运行外部程序：写入标准输入，同时收集标准输出和标准错误；超时或取消时连同它启动的子进程
 //! 一起终止。
 
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -127,6 +128,133 @@ fn spawn(command: &mut Command) -> std::io::Result<Child> {
     }
 }
 
+/// HarmonyOS：把指定为融合子系统执行的命令交给主机层（经纯 Rust SSH 运行）。
+#[cfg(target_env = "ohos")]
+#[derive(Debug)]
+pub struct OhosCommand {
+    pub program: OsString,
+    pub args: Vec<OsString>,
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(OsString, Option<OsString>)>,
+    pub input: Vec<u8>,
+}
+
+/// HarmonyOS 外部命令执行失败的原因。
+#[cfg(target_env = "ohos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OhosErrorKind {
+    Spawn,
+    Timeout,
+    Cancelled,
+    TooLarge,
+}
+
+/// HarmonyOS 外部命令执行错误。
+#[cfg(target_env = "ohos")]
+#[derive(Debug, Clone)]
+pub struct OhosError {
+    pub kind: OhosErrorKind,
+    pub message: String,
+}
+
+impl OhosError {
+    pub fn new(kind: OhosErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+}
+
+/// HarmonyOS 外部命令执行结果；退出码为 `None` 表示被信号结束或没有拿到退出码。
+#[cfg(target_env = "ohos")]
+#[derive(Debug)]
+pub struct OhosOutput {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+#[cfg(target_env = "ohos")]
+pub type OhosRunner = Arc<
+    dyn Fn(&OhosCommand, Duration, Cancel, [usize; 2]) -> Result<OhosOutput, OhosError>
+        + Send
+        + Sync,
+>;
+
+#[cfg(target_env = "ohos")]
+static OHOS_RUNNER: OnceLock<OhosRunner> = OnceLock::new();
+
+/// 安装 HarmonyOS 外部命令执行器（进程内只安装一次）。
+#[cfg(target_env = "ohos")]
+pub fn set_ohos_runner(runner: OhosRunner) {
+    let _ = OHOS_RUNNER.set(runner);
+}
+
+/// 命令是否由 HarmonyOS 融合子系统 Git 后端运行。
+#[cfg(target_env = "ohos")]
+pub(crate) fn is_ohos_git(command: &Command) -> bool {
+    command
+        .get_envs()
+        .any(|(name, value)| name == "WINC_OHOS_GIT_SSH" && value == Some(std::ffi::OsStr::new("1")))
+}
+
+/// 把命令转换成 HarmonyOS 执行请求；不是融合子系统 Git 命令时返回 `None`。
+#[cfg(target_env = "ohos")]
+fn ohos_command(command: &Command, input: Vec<u8>) -> Option<OhosCommand> {
+    if !is_ohos_git(command) {
+        return None;
+    }
+    Some(OhosCommand {
+        program: command.get_program().to_os_string(),
+        args: command.get_args().map(std::ffi::OsStr::to_os_string).collect(),
+        cwd: command.get_current_dir().map(Path::to_path_buf),
+        env: command
+            .get_envs()
+            .map(|(name, value)| (name.to_os_string(), value.map(std::ffi::OsStr::to_os_string)))
+            .collect(),
+        input,
+    })
+}
+
+/// 经 HarmonyOS 执行器运行融合子系统 Git 命令。
+#[cfg(target_env = "ohos")]
+fn run_ohos(
+    command: &Command,
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &Cancel,
+    watch: Option<&Watch>,
+    limits: [usize; 2],
+) -> Option<Result<Output, RunError>> {
+    let runner = OHOS_RUNNER.get()?;
+    let request = ohos_command(command, input)?;
+    let result = runner(&request, timeout, cancel.clone(), limits);
+    Some(match result {
+        Ok(out) => {
+            if out.stdout.len() > limits[0] || out.stderr.len() > limits[1] {
+                return Some(Err(RunError::TooLarge));
+            }
+            if let Some(watch) = watch {
+                if !out.stderr.is_empty() {
+                    watch(&out.stderr);
+                }
+                if !out.stdout.is_empty() {
+                    watch(&out.stdout);
+                }
+            }
+            Ok(Output {
+                status: exit_status(out.code),
+                stdout: out.stdout,
+                stderr: out.stderr,
+            })
+        }
+        Err(error) => Err(match error.kind {
+            OhosErrorKind::Spawn => RunError::Spawn(io::Error::other(error.message)),
+            OhosErrorKind::Timeout => RunError::Timeout,
+            OhosErrorKind::Cancelled => RunError::Cancelled,
+            OhosErrorKind::TooLarge => RunError::TooLarge,
+        }),
+    })
+}
+
 /// 运行 `command`，最多等待 `timeout`，返回退出状态和捕获的输出。
 ///
 /// 标准输入不继承 winc 自己的；程序自成一个进程组，超时、取消、输出过多时终止整个进程组。
@@ -163,6 +291,17 @@ pub(crate) fn run_watched(
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
+    #[cfg(target_env = "ohos")]
+    if let Some(result) = run_ohos(
+        command,
+        input.clone(),
+        timeout,
+        cancel,
+        watch.as_ref(),
+        [MAX_OUTPUT; 2],
+    ) {
+        return result;
+    }
     if let Some(dir) = command.get_current_dir()
         && winc_backend::is_remote(dir)
     {
@@ -194,6 +333,17 @@ pub(crate) fn run_limited(
 ) -> Result<Output, RunError> {
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
+    }
+    #[cfg(target_env = "ohos")]
+    if let Some(result) = run_ohos(
+        command,
+        input.clone(),
+        timeout,
+        cancel,
+        None,
+        [stdout_limit, MAX_OUTPUT],
+    ) {
+        return result;
     }
     let feed = Feed::Once(input);
     let limits = [Some(stdout_limit), Some(MAX_OUTPUT)];

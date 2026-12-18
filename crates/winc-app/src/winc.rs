@@ -61,10 +61,26 @@ pub struct Envelope {
 #[derive(Debug, Clone)]
 pub struct WindowProxy {
     to: Recipient,
-    inner: EventLoopProxy<Envelope>,
+    inner: ProxyInner,
+}
+
+#[derive(Debug, Clone)]
+enum ProxyInner {
+    Winit(EventLoopProxy<Envelope>),
+    #[cfg(target_env = "ohos")]
+    Ohos,
 }
 
 impl WindowProxy {
+    /// HarmonyOS 的事件代理：把事件放到主机的事件队列，由下一次 `tick` 在界面线程处理。
+    #[cfg(target_env = "ohos")]
+    pub(crate) fn ohos() -> Self {
+        Self {
+            to: Recipient::Active,
+            inner: ProxyInner::Ohos,
+        }
+    }
+
     /// 把 `event` 送回事件循环，交给这个代理的收件窗口。
     ///
     /// 事件循环已经结束时原样还回来。
@@ -74,9 +90,16 @@ impl WindowProxy {
     /// 事件循环已经结束时返回 [`EventLoopClosed`]，里面是没送出去的事件。
     pub fn send_event(&self, event: UserEvent) -> Result<(), EventLoopClosed<UserEvent>> {
         let envelope = Envelope { to: self.to, event };
-        self.inner
-            .send_event(envelope)
-            .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event))
+        match &self.inner {
+            ProxyInner::Winit(inner) => inner
+                .send_event(envelope)
+                .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event)),
+            #[cfg(target_env = "ohos")]
+            ProxyInner::Ohos => {
+                crate::app::ohos::queue_user_event(envelope);
+                Ok(())
+            }
+        }
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。
@@ -568,7 +591,7 @@ impl Winc {
         self.next_key += 1;
         let proxy = self.proxy.as_ref().map(|inner| WindowProxy {
             to: Recipient::Window(key),
-            inner: inner.clone(),
+            inner: ProxyInner::Winit(inner.clone()),
         });
         (key, proxy)
     }

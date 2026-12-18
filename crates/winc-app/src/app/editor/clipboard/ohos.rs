@@ -236,15 +236,12 @@ pub(super) fn text_with_status() -> (Option<String>, bool) {
     }
     let data = UdmfData(ptr);
     let Some(plain) = PlainText::create() else {
-        return (None, true);
+        return (None, false);
     };
     let ok = unsafe { OH_UdmfData_GetPrimaryPlainText(data.ptr(), plain.ptr()) } == 0;
     let text = ok
         .then(|| c_ptr_to_string(unsafe { OH_UdsPlainText_GetContent(plain.ptr()) }))
         .flatten();
-    if text.is_none() {
-        return (None, true);
-    }
     (text, false)
 }
 

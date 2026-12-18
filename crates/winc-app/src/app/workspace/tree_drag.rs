@@ -303,6 +303,11 @@ impl App {
         };
 
         if ws.rows()[index].kind == EntryKind::Dir {
+            // 第二次点击（双击的抬手）不再切换目录：第一次点击已经展开/收起过，
+            // 否则双击会连续切换两次，看起来像目录没有打开。
+            if keep {
+                return;
+            }
             // 按着 `⌥` 单击：递归展开或收起。
             if self.pointer.modifiers.alt_key() {
                 self.toggle_dir_recursively(index);

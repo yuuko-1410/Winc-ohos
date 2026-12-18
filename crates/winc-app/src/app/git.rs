@@ -666,7 +666,7 @@ impl App {
 
     /// 安排一次合并节流后的后台刷新；无窗口环境（单元测试）直接同步触发，避免测试等待定时器。
     pub(super) fn schedule_git_refresh(&mut self) {
-        if self.window.handle.is_none() {
+        if self.window.handle.is_none() && !cfg!(target_env = "ohos") {
             self.git_refresh_status();
             return;
         }
@@ -1004,7 +1004,7 @@ impl App {
                         self.git.commit.history.outdate();
                     } else if refs_moved {
                         // 仅其他分支/标签变动（如后台 Agent 提交）：合并短时间内的连续变动再重拉日志。
-                        if self.window.handle.is_none() {
+                        if self.window.handle.is_none() && !cfg!(target_env = "ohos") {
                             self.reload_logs();
                         } else if self.git.log_reload_due.is_none() {
                             self.git.log_reload_due = Some(Instant::now() + LOG_RELOAD_COALESCE);

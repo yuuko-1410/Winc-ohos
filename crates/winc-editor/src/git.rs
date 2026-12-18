@@ -1075,6 +1075,15 @@ impl Git {
     /// `DISPLAY` 和控制终端。WSL 发行版内的 `git` 经互操作运行该程序，`WSLENV` 另外列出
     /// [`crate::wsl::ASKPASS_ENV`]；发行版禁用了互操作时程序无法运行，需要输入时 `git` 报错。
     fn ask_through(&self, root: &Path, command: &mut Command) {
+        // HarmonyOS 的 git 在融合子系统中运行，本机 askpass 程序路径在子系统里不存在，
+        // 凭据由子系统自身的 Git 配置/凭据助手处理。
+        #[cfg(target_env = "ohos")]
+        {
+            let _ = (root, command);
+            return;
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
         let Some(askpass) = &self.askpass else {
             return;
         };
@@ -1090,6 +1099,7 @@ impl Git {
             command.env("WSLENV", list);
         } else if askpass.credential_helper && locate::runs_here(root) {
             locate::add_credential_helper(command, &askpass.program);
+        }
         }
     }
 
@@ -1247,6 +1257,21 @@ impl Git {
     /// 环境中的 [`REPOSITORY_ENV`] 不传给 `git`：仓库由 `root` 决定，调用方需要时（例如临时暂存区）
     /// 在返回的命令上另行设置。
     pub(super) fn at(&self, root: &Path) -> Command {
+        // HarmonyOS：在融合开发引擎子系统中运行 git；主机层按路径映射并通过纯 Rust SSH 执行。
+        #[cfg(target_env = "ohos")]
+        if !winc_backend::is_remote(root) {
+            let mut command = Command::new("git");
+            command.current_dir(root);
+            // The fusion subsystem mounts the host home through a shared filesystem whose
+            // permission bits differ from the host's view; otherwise every file appears
+            // modified because of its mode.
+            command.args(["-c", "core.filemode=false"]);
+            command.env("WINC_OHOS_GIT_SSH", "1");
+            for name in REPOSITORY_ENV {
+                command.env_remove(name);
+            }
+            return command;
+        }
         // 远端主机上的仓库：以仓库为工作目录运行远端的 `git`，按名字在远端的 `PATH` 中查找
         // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上用户为那台主机设置的
         // 变量。命令经 `process::run` 在该目录所在的主机上运行。

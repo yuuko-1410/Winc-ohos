@@ -5,9 +5,9 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use russh::ChannelMsg;
 use russh::client::Msg;
@@ -20,6 +20,16 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 pub(super) enum Command {
     Resize { cols: u32, rows: u32 },
     Close,
+}
+
+/// Result of a non-interactive command run over the SSH connection.
+pub(super) struct ExecOutput {
+    pub(super) code: Option<i32>,
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: Vec<u8>,
+    pub(super) timed_out: bool,
+    pub(super) cancelled: bool,
+    pub(super) too_large: bool,
 }
 
 struct ExitState {
@@ -390,6 +400,235 @@ pub(super) fn test_connection(
         Err(_) => (false, "连接超时：请检查 IP 地址与网络".to_owned()),
     };
     outcome
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ConnectionKey {
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    known_hosts: PathBuf,
+}
+
+struct ExecJob {
+    key: ConnectionKey,
+    command: String,
+    stdin: Vec<u8>,
+    timeout: Duration,
+    cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    reply: mpsc::SyncSender<Result<ExecOutput, String>>,
+}
+
+struct ExecPool {
+    jobs: mpsc::Sender<ExecJob>,
+}
+
+static EXEC_POOL: OnceLock<ExecPool> = OnceLock::new();
+
+const EXEC_WORKERS: usize = 4;
+
+fn exec_pool() -> &'static ExecPool {
+    EXEC_POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<ExecJob>();
+        let rx = Arc::new(Mutex::new(rx));
+        for index in 0..EXEC_WORKERS {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("winc-ssh-exec-{index}"))
+                .spawn(move || exec_worker(rx));
+        }
+        ExecPool { jobs: tx }
+    })
+}
+
+fn exec_worker(rx: Arc<Mutex<mpsc::Receiver<ExecJob>>>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let mut connected: Option<(ConnectionKey, russh::client::Handle<Handler>)> = None;
+    loop {
+        let job = {
+            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.recv() {
+                Ok(job) => job,
+                Err(_) => return,
+            }
+        };
+        if (job.cancelled)() {
+            let _ = job.reply.send(Ok(ExecOutput {
+                code: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: true,
+                too_large: false,
+            }));
+            continue;
+        }
+        let result = match &runtime {
+            Ok(runtime) => runtime.block_on(run_exec_job(&mut connected, &job)),
+            Err(error) => Err(format!("无法启动 SSH 运行时：{error}")),
+        };
+        let _ = job.reply.send(result);
+    }
+}
+
+async fn run_exec_job(
+    connected: &mut Option<(ConnectionKey, russh::client::Handle<Handler>)>,
+    job: &ExecJob,
+) -> Result<ExecOutput, String> {
+    let mut retried = false;
+    loop {
+        let need_connect = connected
+            .as_ref()
+            .is_none_or(|(key, handle)| *key != job.key || handle.is_closed());
+        if need_connect {
+            let key = &job.key;
+            let handle = connect(
+                &key.host,
+                key.port,
+                &key.user,
+                &key.password,
+                &key.known_hosts,
+            )
+            .await?;
+            *connected = Some((job.key.clone(), handle));
+        }
+        let handle = &connected.as_ref().expect("connected").1;
+        match run_command_on(handle, job).await {
+            Ok(output) => return Ok(output),
+            Err(error) => {
+                *connected = None;
+                if retried {
+                    return Err(error);
+                }
+                retried = true;
+            }
+        }
+    }
+}
+
+async fn run_command_on(
+    handle: &russh::client::Handle<Handler>,
+    job: &ExecJob,
+) -> Result<ExecOutput, String> {
+    let channel = handle
+        .channel_open_session()
+        .await
+        .map_err(describe_error)?;
+    channel
+        .exec(true, job.command.as_bytes().to_vec())
+        .await
+        .map_err(describe_error)?;
+    let (mut read_half, write_half) = channel.split();
+    if !job.stdin.is_empty() {
+        let _ = write_half.data_bytes(job.stdin.clone()).await;
+    }
+    let _ = write_half.eof().await;
+    let deadline = Instant::now() + job.timeout;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut code = None;
+    let mut timed_out = false;
+    let mut cancelled_flag = false;
+    let mut too_large = false;
+    loop {
+        if (job.cancelled)() {
+            cancelled_flag = true;
+            let _ = write_half.close().await;
+            break;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            timed_out = true;
+            let _ = write_half.close().await;
+            break;
+        }
+        let wait = (deadline - now).min(Duration::from_millis(50));
+        match tokio::time::timeout(wait, read_half.wait()).await {
+            Err(_) => continue,
+            Ok(Some(ChannelMsg::Data { data })) => {
+                if stdout.len() + data.len() > job.stdout_limit {
+                    too_large = true;
+                    let _ = write_half.close().await;
+                    break;
+                }
+                stdout.extend_from_slice(&data);
+            }
+            Ok(Some(ChannelMsg::ExtendedData { data, .. })) => {
+                if stderr.len() + data.len() > job.stderr_limit {
+                    too_large = true;
+                    let _ = write_half.close().await;
+                    break;
+                }
+                stderr.extend_from_slice(&data);
+            }
+            Ok(Some(ChannelMsg::ExitStatus { exit_status })) => {
+                code = Some(exit_status as i32);
+            }
+            Ok(Some(ChannelMsg::Close)) | Ok(None) => break,
+            Ok(Some(ChannelMsg::Eof)) => {}
+            Ok(Some(_)) => {}
+        }
+    }
+    let _ = write_half.close().await;
+    Ok(ExecOutput {
+        code,
+        stdout,
+        stderr,
+        timed_out,
+        cancelled: cancelled_flag,
+        too_large,
+    })
+}
+
+/// Runs a command on the SSH host and captures stdout/stderr without allocating a PTY.
+///
+/// Commands are multiplexed over a small pool of persistent SSH connections so Git status
+/// refreshes and repeated commands do not pay for a new SSH handshake every time.
+/// `cancelled` is polled while waiting; `timeout` bounds the time after connection setup.
+/// Output exceeding `stdout_limit` / `stderr_limit` is reported as `too_large`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exec_command(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    known_hosts: &Path,
+    command: &str,
+    stdin: &[u8],
+    timeout: Duration,
+    cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<ExecOutput, String> {
+    let (reply, waited) = mpsc::sync_channel(1);
+    let job = ExecJob {
+        key: ConnectionKey {
+            host: host.to_owned(),
+            port,
+            user: user.to_owned(),
+            password: password.to_owned(),
+            known_hosts: known_hosts.to_owned(),
+        },
+        command: command.to_owned(),
+        stdin: stdin.to_vec(),
+        timeout,
+        cancelled,
+        stdout_limit,
+        stderr_limit,
+        reply,
+    };
+    exec_pool()
+        .jobs
+        .send(job)
+        .map_err(|_| "SSH 执行器未启动".to_owned())?;
+    waited
+        .recv()
+        .map_err(|_| "SSH 执行器已退出".to_owned())?
 }
 
 #[allow(dead_code)]

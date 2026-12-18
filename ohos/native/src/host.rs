@@ -27,6 +27,8 @@ static CLIPBOARD_TSFN: AtomicUsize = AtomicUsize::new(0);
 struct Host {
     winc: OhosHost,
     mouse_button: i32,
+    mouse_x: f32,
+    mouse_y: f32,
     window: usize,
     surface_w: u32,
     surface_h: u32,
@@ -42,6 +44,8 @@ impl Host {
         Some(Self {
             winc,
             mouse_button: 0,
+            mouse_x: 0.0,
+            mouse_y: 0.0,
             window: 0,
             surface_w: 0,
             surface_h: 0,
@@ -110,6 +114,7 @@ impl Host {
     }
 
     fn tick_and_present(&mut self) {
+        self.winc.poll_events();
         self.poll_picks();
         self.poll_system();
         self.winc.poll_terminal();
@@ -708,18 +713,30 @@ unsafe extern "C" fn on_mouse(component: *mut c_void, window: *mut c_void) {
         match event.action {
             MOUSE_PRESS => {
                 host.mouse_button = pressed;
+                host.mouse_x = event.x;
+                host.mouse_y = event.y;
                 host.winc.pointer_move(event.x, event.y);
                 host.winc.pointer_down(pressed);
             }
             MOUSE_RELEASE => {
-                // Real mouse/trackpad release events may carry button=0 (NONE).
+                // Real mouse/trackpad release events may carry button=0 (NONE) and may
+                // report (0, 0) coordinates. Keep the last pointer position so release-
+                // triggered actions (tab close button, alert buttons, window controls)
+                // still match the region pressed.
                 let released = if event.button == 0 {
                     host.mouse_button
                 } else {
                     pressed
                 };
                 host.mouse_button = 0;
-                host.winc.pointer_move(event.x, event.y);
+                let (x, y) = if event.x == 0.0 && event.y == 0.0 {
+                    (host.mouse_x, host.mouse_y)
+                } else {
+                    host.mouse_x = event.x;
+                    host.mouse_y = event.y;
+                    (event.x, event.y)
+                };
+                host.winc.pointer_move(x, y);
                 host.winc.pointer_up(released);
             }
             MOUSE_CANCEL => {
@@ -728,6 +745,8 @@ unsafe extern "C" fn on_mouse(component: *mut c_void, window: *mut c_void) {
                 host.winc.pointer_up(released);
             }
             MOUSE_MOVE => {
+                host.mouse_x = event.x;
+                host.mouse_y = event.y;
                 host.winc.pointer_move(event.x, event.y);
             }
             _ => {}

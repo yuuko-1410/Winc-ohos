@@ -1511,3 +1511,53 @@ pub fn test_ssh_connection(
 ) -> (bool, String) {
     ohos_ssh::test_connection(host, port, user, password, known_hosts)
 }
+
+/// HarmonyOS：在融合开发引擎子系统中执行一条非交互命令（供 Git 等使用）。
+#[cfg(target_env = "ohos")]
+pub struct OhosExecOutput {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub too_large: bool,
+}
+
+/// HarmonyOS：经纯 Rust SSH 执行远端命令。
+#[cfg(target_env = "ohos")]
+#[allow(clippy::too_many_arguments)]
+pub fn exec_ohos_ssh_command(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    known_hosts: &std::path::Path,
+    command: &str,
+    stdin: &[u8],
+    timeout: std::time::Duration,
+    cancelled: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<OhosExecOutput, String> {
+    let output = ohos_ssh::exec_command(
+        host,
+        port,
+        user,
+        password,
+        known_hosts,
+        command,
+        stdin,
+        timeout,
+        cancelled,
+        stdout_limit,
+        stderr_limit,
+    )?;
+    Ok(OhosExecOutput {
+        code: output.code,
+        stdout: output.stdout,
+        stderr: output.stderr,
+        timed_out: output.timed_out,
+        cancelled: output.cancelled,
+        too_large: output.too_large,
+    })
+}

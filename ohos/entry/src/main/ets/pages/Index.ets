@@ -2,7 +2,7 @@ import native from 'libwinc_ohos.so';
 import { common, Want, wantConstant } from '@kit.AbilityKit';
 import { fileManagerService } from '@kit.FileManagerServiceKit';
 import { picker } from '@kit.CoreFileKit';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 // The Winc editor UI is rendered by libwinc_ohos.so into this XComponent surface.
 // ArkTS hosts the surface, bridges native file picker requests, and provides a hidden
@@ -15,7 +15,6 @@ struct Index {
   @State imeY: number = 0;
   @State imeWidth: number = 2;
   @State imeHeight: number = 18;
-  @State pastePrompt: boolean = false;
   // Whether the input method is currently composing (preedit) text. Tracked from
   // PreviewText / printable key events; while composing, editing keys belong to the IME.
   private imeComposing: boolean = false;
@@ -24,6 +23,7 @@ struct Index {
   private imeTrackedKeys: number = 0;
   // Whether Winc is currently drawing a preedit supplied by PreviewText.value.
   private previewShown: boolean = false;
+  private imeFocused: boolean = false;
   private imeController: TextInputController = new TextInputController();
 
   private openPicker(request: string): void {
@@ -111,6 +111,10 @@ struct Index {
     const alt = event.getModifierKeyState !== undefined &&
       event.getModifierKeyState(['Alt']);
     if (this.isModifierKey(event.keyCode)) {
+      return false;
+    }
+    // Ctrl+Space is a common system IME language-switch shortcut; leave it to the IME.
+    if (ctrl && event.keyCode === 2050) {
       return false;
     }
     if (this.imeComposing && this.isCompositionKey(event.keyCode)) {
@@ -233,13 +237,26 @@ struct Index {
   }
 
   private requestImeFocus(): void {
-    if (!this.imeActive || this.pastePrompt) {
+    if (!this.imeActive) {
       return;
     }
     try {
       this.getUIContext().getFocusController().requestFocus('wincIme');
     } catch (_e) {
     }
+  }
+
+  private ensureImeFocus(): void {
+    if (!this.imeActive) {
+      return;
+    }
+    this.requestImeFocus();
+    setTimeout((): void => {
+      this.requestImeFocus();
+    }, 80);
+    setTimeout((): void => {
+      this.requestImeFocus();
+    }, 300);
   }
 
   private restoreWincFocus(): void {
@@ -252,10 +269,8 @@ struct Index {
     }, 60);
   }
 
-  private submitPasteText(text: string): void {
-    this.pastePrompt = false;
-    native.submitClipboardText(text);
-    this.restoreWincFocus();
+  onPageShow(): void {
+    this.ensureImeFocus();
   }
 
   aboutToAppear(): void {
@@ -263,9 +278,6 @@ struct Index {
     const density = this.getUIContext().vp2px(1);
     native.setWakeListener((): void => {
       native.tick();
-    });
-    native.setClipboardListener((_event: string): void => {
-      this.pastePrompt = true;
     });
     native.setPickerListener((request: string): void => {
       this.openPicker(request);
@@ -289,22 +301,19 @@ struct Index {
         this.imeHeight = Math.max(18, Number(parts[4]));
       }
       if (active !== wasActive) {
-        const focus = this.getUIContext().getFocusController();
         if (active) {
-          setTimeout((): void => {
-            try {
-              focus.requestFocus('wincIme');
-            } catch (_e) {
-            }
-          }, 80);
+          this.ensureImeFocus();
         } else {
+          const focus = this.getUIContext().getFocusController();
           setTimeout((): void => {
             try {
               focus.requestFocus('winc');
             } catch (_e) {
             }
-          }, 80);
+          }, 60);
         }
+      } else if (active && !this.imeFocused) {
+        this.ensureImeFocus();
       }
     });
     native.start(context.filesDir, density);
@@ -318,9 +327,12 @@ struct Index {
         .height('100%')
         .focusable(true)
         .focusOnTouch(false)
+        .onFocus((): void => {
+          this.requestImeFocus();
+        })
         .onTouch((event: TouchEvent) => {
-          if (event.type === TouchType.Down && this.imeActive && !this.pastePrompt) {
-            this.requestImeFocus();
+          if (event.type === TouchType.Down && this.imeActive) {
+            this.ensureImeFocus();
           }
         })
         .onAxisEvent((event?: AxisEvent) => {
@@ -389,53 +401,18 @@ struct Index {
         .onKeyPreIme((event: KeyEvent): boolean => {
           return this.handleImeKey(event);
         })
+        .onFocus((): void => {
+          this.imeFocused = true;
+        })
         .onBlur((): void => {
-          if (this.imeActive && !this.pastePrompt) {
+          this.imeFocused = false;
+          if (this.imeActive) {
             setTimeout((): void => {
-              this.requestImeFocus();
+              this.ensureImeFocus();
             }, 0);
           }
         })
 
-      if (this.pastePrompt) {
-        Column() {
-          Column() {
-            PasteButton()
-              .padding({ top: 12, bottom: 12, left: 24, right: 24 })
-              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult, _error?: BusinessError): void => {
-                if (result === PasteButtonOnClickResult.SUCCESS) {
-                  pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
-                    const text = data.getPrimaryText();
-                    this.submitPasteText(text ? text : '');
-                  }).catch((_err: BusinessError): void => {
-                    this.pastePrompt = false;
-                    this.restoreWincFocus();
-                  });
-                } else {
-                  this.pastePrompt = false;
-                  this.restoreWincFocus();
-                }
-              })
-            Button('取消')
-              .fontSize(13)
-              .height(34)
-              .backgroundColor('#3A3A3A')
-              .fontColor('#FFFFFF')
-              .margin({ top: 10 })
-              .onClick((): void => {
-                this.pastePrompt = false;
-                this.restoreWincFocus();
-              })
-          }
-          .padding(20)
-          .backgroundColor('#1E1E1E')
-          .borderRadius(12)
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#80000000')
-        .justifyContent(FlexAlign.Center)
-      }
     }
     .width('100%')
     .height('100%')

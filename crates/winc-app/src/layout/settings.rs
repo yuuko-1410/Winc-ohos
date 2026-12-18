@@ -440,6 +440,18 @@ pub enum Setting {
     AiHeader(&'static str),
     /// 「请求头」一组末尾的「添加请求头…」：按「名称: 值」填写一项。
     AddAiHeader,
+    /// 融合开发引擎的 SSH 主机地址。
+    FusionHost,
+    /// 融合开发引擎的 SSH 端口。
+    FusionPort,
+    /// 融合开发引擎的 SSH 用户名。
+    FusionUsername,
+    /// 融合开发引擎的 SSH 密码（保存在应用私有配置中）。
+    FusionPassword,
+    /// SSH 连接成功后执行的命令（可选）。
+    FusionRunOnConnect,
+    /// 测试与融合开发引擎的连接。
+    FusionTest,
     /// 终端模块的开关。
     TerminalModule,
     /// 远程模块的开关。
@@ -770,6 +782,7 @@ impl SettingsLayout {
             SettingsPage::Remote => remote,
             SettingsPage::LanguageServices => lsp,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
+            SettingsPage::Fusion => f32::from(u8::from(cfg!(target_env = "ohos"))),
             _ => 1.0,
         });
         let plugin_back = listed

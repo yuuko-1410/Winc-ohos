@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "xtask", "ohos/native"]
 default-members = ["crates/winc"]
 
 [workspace.package]
@@ -110,6 +110,13 @@ doc_markdown = "warn"
 # 调试信息只留行号：崩溃、panic 的回溯仍然有文件和行号，只是调试器里看不了局部变量（要看时本地
 # 临时改回 `true`）。依赖不留调试信息。实测：干净构建 winc-app 的测试 29 → 24 s，
 # target 1.4 → 0.9 GB，改一个文件后的增量构建不变。
+# HarmonyOS cdylib builds: same optimisations as release without the very slow fat LTO.
+[profile.ohos]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+
 [profile.dev]
 debug = "line-tables-only"
 

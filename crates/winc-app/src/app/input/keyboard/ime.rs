@@ -70,6 +70,11 @@ impl App {
         self.request_redraw();
     }
 
+    /// 输入法是否正在组字（编辑区或输入框中）。
+    pub(crate) fn ime_composing(&self) -> bool {
+        !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty()
+    }
+
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`
     /// 的字符边界上时为 `None`。
     pub(crate) fn preedit_cursor(&self, text: &str) -> Option<usize> {
@@ -125,6 +130,11 @@ impl App {
     pub(in crate::app) fn update_ime_area(&mut self) {
         // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
         let allowed = self.takes_text() && self.pending_chord.is_none();
+        #[cfg(target_env = "ohos")]
+        {
+            self.ime.allowed = Some(allowed);
+        }
+        #[cfg(not(target_env = "ohos"))]
         if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {
@@ -138,6 +148,7 @@ impl App {
             self.ime.field_preedit.clear();
             self.request_redraw();
         }
+        #[cfg(not(target_env = "ohos"))]
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
             && self.ime.last_area != Some(area)
         {

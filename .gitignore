@@ -7,3 +7,26 @@ docs/
 .devin/
 .claude/
 .codex/
+# HarmonyOS build outputs and local signing material
+/ohos/.stubs/
+/ohos/.hvigor/
+/ohos/.preview/
+/ohos/oh_modules/
+/ohos/entry/oh_modules/
+/ohos/entry/libs/
+/ohos/entry/build/
+/ohos/entry/.cxx/
+/ohos/entry/.preview/
+/ohos/entry/.test/
+/ohos/local.properties
+/ohos/build-profile.json5
+/ohos/oh-package-lock.json5
+/ohos/entry/oh-package-lock.json5
+/ohos/*.hap
+/ohos/*.hsp
+/ohos/*.har
+/ohos/**/*.p12
+/ohos/**/*.p7b
+/ohos/**/*.cer
+/ohos/**/*.csr
+/ohos/**/*.keystore

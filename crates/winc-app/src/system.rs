@@ -40,6 +40,17 @@ pub fn reveal_label() -> &'static str {
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    #[cfg(target_env = "ohos")]
+    {
+        use crate::app::ohos::{OhosSystemAction, queue_system_action};
+        let text = path.to_string_lossy();
+        if openable_url(&text) {
+            queue_system_action(OhosSystemAction::OpenUrl(text.into_owned()));
+        } else {
+            queue_system_action(OhosSystemAction::OpenPath(path.to_path_buf()));
+        }
+        return Ok(());
+    }
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
@@ -252,6 +263,13 @@ pub(crate) fn read_wsl_distributions() -> Vec<String> {
 pub fn move_to_trash(path: &Path) -> io::Result<()> {
     // 回收站在本机，只接受本机路径。
     winc_backend::ensure_local(path)?;
+    #[cfg(target_env = "ohos")]
+    {
+        crate::app::ohos::queue_system_action(crate::app::ohos::OhosSystemAction::Trash(
+            path.to_path_buf(),
+        ));
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         crate::macos::move_to_trash(path)
@@ -340,6 +358,13 @@ pub fn trash_many(
 pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    #[cfg(target_env = "ohos")]
+    {
+        crate::app::ohos::queue_system_action(crate::app::ohos::OhosSystemAction::Reveal(
+            path.to_path_buf(),
+        ));
+        return Ok(());
+    }
     if path.symlink_metadata().is_err() {
         let folder = path.parent().unwrap_or(path);
         return open_with_default_app(folder);

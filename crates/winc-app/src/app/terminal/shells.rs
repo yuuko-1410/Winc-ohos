@@ -19,7 +19,13 @@ use crate::app::{App, UserEvent};
 const UNIX_SHELLS: &[&str] = &["zsh", "bash", "fish", "nu", "pwsh"];
 
 /// `/etc/shells` 之外还要找的目录：用包管理器安装的 shell 不一定登记在那里。
-const UNIX_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+const UNIX_DIRS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/system/usr/bin",
+    "/usr/bin",
+    "/bin",
+];
 
 /// 菜单里的一个 shell。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +355,12 @@ impl App {
     /// [`UserEvent::TerminalShells`] 送回。
     pub(in crate::app) fn detect_terminal_shells(&mut self) {
         if std::mem::replace(&mut self.terminal.shells_detected, true) {
+            return;
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            self.terminal.shells = detect();
+            self.request_redraw();
             return;
         }
         let Some(proxy) = self.link.proxy.clone() else {

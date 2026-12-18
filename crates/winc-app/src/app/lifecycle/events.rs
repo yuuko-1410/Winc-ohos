@@ -497,6 +497,7 @@ impl App {
                 // 以输入法在按键时直接提交的文字（如拼音输入法下的中文标点）代替按键本身的字符。
                 #[cfg(target_os = "macos")]
                 let event = crate::macos::with_inserted_text(event);
+                let event = crate::key_event::KeyEvent::from_winit(&event);
                 self.on_key(&event);
             }
             WindowEvent::Ime(ime) => self.on_ime(ime),

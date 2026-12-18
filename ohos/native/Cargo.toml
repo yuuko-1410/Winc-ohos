@@ -1,0 +1,21 @@
+[package]
+name = "winc-ohos"
+description = "HarmonyOS native host for Winc: Node-API, XComponent surface and NativeWindow presentation"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+name = "winc_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+winc-app = { path = "../../crates/winc-app" }
+winc-pty = { path = "../../crates/winc-pty" }
+libc = "0.2"
+
+[lints]

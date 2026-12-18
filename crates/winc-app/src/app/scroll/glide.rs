@@ -163,6 +163,8 @@ impl App {
         while let Some(glide) = self.scroll.pane_glides.first().map(|g| g.target) {
             self.settle_glide_of(glide);
         }
+        #[cfg(target_env = "ohos")]
+        self.ohos_reset_bounce();
     }
 
     /// 绘制前调用：换入编辑区与各区域此刻应显示的滚动位置（过渡中的插值），并对齐到逻辑像素。
@@ -181,9 +183,18 @@ impl App {
                 Some(g) if g.doc == doc.id => g.shown(target),
                 _ => target,
             };
-            let row = snap_rows(shown, lh);
+            #[cfg(target_env = "ohos")]
+            let bounce = self.scroll.ohos_scroll.bounce_for(doc.id);
+            #[cfg(not(target_env = "ohos"))]
+            let bounce = (0.0_f32, 0.0_f32);
+            let bounce_rows = if lh > 0.0 {
+                f64::from(bounce.1) / f64::from(lh)
+            } else {
+                0.0
+            };
+            let row = snap_rows(shown - bounce_rows, lh);
             set_scroll_line(doc, row);
-            let x = (doc.scroll_x, doc.scroll_x.round());
+            let x = (doc.scroll_x, doc.scroll_x.round() - bounce.0.round());
             doc.scroll_x = x.1;
             EditorFrame {
                 doc: doc.id,

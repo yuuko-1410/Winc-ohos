@@ -10,6 +10,11 @@ impl Setting {
             self,
             Setting::GitPath
                 | Setting::LatexPath
+                | Setting::FusionHost
+                | Setting::FusionPort
+                | Setting::FusionUsername
+                | Setting::FusionPassword
+                | Setting::FusionRunOnConnect
                 | Setting::TerminalStartFolder
                 | Setting::EditorRulers
                 | Setting::WordSeparators
@@ -234,6 +239,11 @@ impl Setting {
             Setting::FormatCommand(_)
             | Setting::FixCommand(_)
             | Setting::LspCommand(..)
+            | Setting::FusionHost
+            | Setting::FusionPort
+            | Setting::FusionUsername
+            | Setting::FusionPassword
+            | Setting::FusionRunOnConnect
             | Setting::TerminalShell
             | Setting::Proxy
             | Setting::GitPath
@@ -293,6 +303,7 @@ impl Setting {
             Setting::AddLanguage
             | Setting::AddFixLanguage
             | Setting::AddLspLanguage
+            | Setting::FusionTest
             | Setting::AddAiHeader
             | Setting::AddRemoteEnv
             | Setting::AddHostEnv
@@ -420,6 +431,7 @@ impl ActionButton {
             Setting::SaveTheme
                 | Setting::ReplaceTheme
                 | Setting::CancelTheme
+                | Setting::FusionTest
                 | Setting::PluginEditInputs(_)
                 | Setting::PluginForgetInputs(_)
                 | Setting::PluginResetAll(_)

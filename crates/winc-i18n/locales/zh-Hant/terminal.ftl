@@ -122,3 +122,6 @@ terminal-run-file-unsupported = 無法在終端機中執行「{ $name }」：不
 terminal-run-menu-running = 執行中 · { $command }
 terminal-split-group = { $count } 個終端機
 terminal-git-editor-new-only = 已開啟的終端機仍使用原來的 git 編輯器
+
+terminal-fusion-configure = 請設定融合開發引擎
+terminal-fusion-configure-action = 開啟設定

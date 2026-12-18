@@ -718,7 +718,7 @@ impl App {
     /// 文件标签页内联重命名输入框中的按键处理。
     pub(in crate::app) fn on_key_tab_rename(
         &mut self,
-        event: &winit::event::KeyEvent,
+        event: &crate::key_event::KeyEvent,
         base: &str,
         cmd: bool,
     ) {

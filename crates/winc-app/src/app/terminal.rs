@@ -42,9 +42,9 @@ use helper::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use winit::event::{ElementState, KeyEvent};
+use crate::key_event::KeyEvent;
+use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use cpui_render::{Color, Rect};
 use winc_config::{OptionAsMeta, TerminalGroup, TerminalSession};
@@ -141,6 +141,8 @@ pub(crate) enum HeaderHit {
     New,
     /// 「重新启动」：shell 退出了、或者辅助进程退出了时。
     Restart,
+    /// 打开「融合开发引擎」设置。
+    ConfigureFusion,
     /// 收起标签栏所在的停靠面板。
     Hide,
     /// 「+」右边选 shell 的按钮。
@@ -277,6 +279,8 @@ pub(crate) struct TerminalPanel {
     pub resize_due: Option<Instant>,
     /// 启动不了时给用户看的原因，画在面板里。
     pub error: Option<String>,
+    /// 错误原因是融合开发引擎尚未配置：点击错误提示打开设置页。
+    pub configure_fusion: bool,
     next_id: u16,
     next_request: u32,
     /// 还没回来的取行请求：（请求编号，标签编号，用途）。

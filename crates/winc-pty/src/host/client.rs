@@ -82,12 +82,93 @@ impl Client {
         let mut child = command.spawn()?;
         let stdin = child.stdin.take().expect("stdin 是管道");
         let stdout = child.stdout.take().expect("stdout 是管道");
+        Client::from_io(stdin, stdout, wake, move || {
+            let _ = child.wait();
+        })
+    }
 
+    /// 在 HarmonyOS 上用原生子进程运行辅助进程：通过 `OH_Ability_StartNativeChildProcess`
+    /// 加载本应用的 `libwinc_ohos.so:Main`，父进程和子进程之间用一对 Unix socket 通信。
+    ///
+    /// # Errors
+    ///
+    /// 创建 socket、启动原生子进程或创建读写线程失败时返回对应的错误。
+    #[cfg(target_env = "ohos")]
+    #[allow(unsafe_code)]
+    pub fn start_ohos(wake: impl Fn() + Send + 'static) -> io::Result<Client> {
+        use std::ffi::{CString, c_char};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::ptr::null_mut;
+
+        #[repr(C)]
+        struct NativeChildProcessFd {
+            fd_name: *mut c_char,
+            fd: i32,
+            next: *mut NativeChildProcessFd,
+        }
+        #[repr(C)]
+        struct NativeChildProcessFdList {
+            head: *mut NativeChildProcessFd,
+        }
+        #[repr(C)]
+        struct NativeChildProcessArgs {
+            entry_params: *mut c_char,
+            fd_list: NativeChildProcessFdList,
+        }
+        #[repr(C)]
+        struct NativeChildProcessOptions {
+            isolation_mode: i32,
+            reserved: i64,
+        }
+        unsafe extern "C" {
+            fn OH_Ability_StartNativeChildProcess(
+                entry: *const c_char,
+                args: NativeChildProcessArgs,
+                options: NativeChildProcessOptions,
+                pid: *mut i32,
+            ) -> i32;
+        }
+
+        let (parent, child) = UnixStream::pair()?;
+        let name = CString::new("wincpty").expect("名称没有 NUL");
+        let mut fd_node = NativeChildProcessFd {
+            fd_name: name.as_ptr() as *mut c_char,
+            fd: child.as_raw_fd(),
+            next: null_mut(),
+        };
+        let args = NativeChildProcessArgs {
+            entry_params: null_mut(),
+            fd_list: NativeChildProcessFdList { head: &mut fd_node },
+        };
+        let options = NativeChildProcessOptions {
+            isolation_mode: 0,
+            reserved: 0,
+        };
+        let entry = CString::new("libwinc_ohos.so:Main").expect("入口名没有 NUL");
+        let mut pid = 0;
+        let status = unsafe {
+            OH_Ability_StartNativeChildProcess(entry.as_ptr(), args, options, &mut pid)
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status));
+        }
+        drop(child);
+        let writer = parent.try_clone()?;
+        Client::from_io(writer, parent, wake, || {})
+    }
+
+    fn from_io(
+        writer: impl Write + Send + 'static,
+        reader: impl Read + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+        on_close: impl FnOnce() + Send + 'static,
+    ) -> io::Result<Client> {
         let outbox = Arc::new((Mutex::new(Outbox::default()), Condvar::new()));
         let pending = Arc::clone(&outbox);
         thread::Builder::new()
             .name("winc-pty 写".into())
-            .spawn(move || write_messages(stdin, &pending))?;
+            .spawn(move || write_messages(writer, &pending))?;
 
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let woken = Arc::new(AtomicBool::new(false));
@@ -95,11 +176,11 @@ impl Client {
         thread::Builder::new()
             .name("winc-pty 读".into())
             .spawn(move || {
-                read_messages(stdout, &received, &flag, &wake);
+                read_messages(reader, &received, &flag, &wake);
                 // 辅助进程退出了（或者数据不对）：再唤醒一次，让主程序发现并回收辅助进程。
                 lock(&received).closed = true;
                 wake();
-                let _ = child.wait();
+                on_close();
             })?;
 
         Ok(Client {

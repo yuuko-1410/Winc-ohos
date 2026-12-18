@@ -357,7 +357,28 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     let grid = app.terminal_grid();
     if let Some(error) = &app.terminal.error {
         let row = Rect::new(grid.x, grid.y, grid.w, app.fonts.terminal_line_height);
-        ui_text(frame, app, grid.x, row, error, p.error, grid);
+        if app.terminal.configure_fusion {
+            let label = t!("terminal-fusion-configure-action");
+            let label_w = frame.measure(Font::ui(app.fonts.ui), label);
+            let button_w = label_w + 20.0;
+            let button = Rect::new(
+                (row.right() - button_w).max(row.x),
+                row.y,
+                button_w.min(row.w),
+                row.h,
+            );
+            let note_room = (button.x - grid.x - 10.0).max(0.0);
+            let note = ellipsize(frame, error, app.fonts.ui, note_room);
+            ui_text(frame, app, grid.x, row, &note, p.error, grid);
+            let hovered = app.pointer.hover == Hover::TerminalHeader(HeaderHit::ConfigureFusion);
+            let fill = if hovered { p.hover } else { p.tab_fill };
+            frame.rect_clipped(button, RADIUS_ROW, fill, grid);
+            let text_x = button.x + (button.w - label_w) / 2.0;
+            ui_text(frame, app, text_x, row, label, p.text, grid);
+            app.hits.terminal.push((row, HeaderHit::ConfigureFusion));
+        } else {
+            ui_text(frame, app, grid.x, row, error, p.error, grid);
+        }
         return;
     }
     if app.terminal.tabs.is_empty()

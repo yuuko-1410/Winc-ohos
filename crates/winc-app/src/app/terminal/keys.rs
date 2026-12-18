@@ -43,7 +43,17 @@ impl App {
     /// （[`App::paste_files_or_image`]）；什么都没有时按空文字粘贴，只有开启了括号粘贴的程序收到
     /// 一次空的粘贴。
     pub(in crate::app) fn terminal_paste(&mut self) {
-        let text = self.clipboard_text().unwrap_or_default();
+        let text = self.clipboard_text();
+        if text.is_none() && self.clipboard.read_denied() {
+            #[cfg(target_env = "ohos")]
+            crate::request_ohos_clipboard_paste();
+            return;
+        }
+        self.terminal_paste_text(text.unwrap_or_default());
+    }
+
+    /// 把一段文本粘贴到终端（从系统剪贴板或 ArkTS 粘贴控件取得）。
+    pub(in crate::app) fn terminal_paste_text(&mut self, text: String) {
         let Some(tab) = self.terminal.tab().map(|t| (t.id, t.modes, t.cwd.clone())) else {
             return;
         };

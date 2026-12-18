@@ -10,6 +10,8 @@ use super::*;
 pub(crate) mod editor;
 pub(crate) mod fling;
 pub(crate) mod glide;
+#[cfg(target_env = "ohos")]
+pub(crate) mod ohos;
 pub(crate) mod target;
 pub(crate) mod wheel;
 
@@ -35,4 +37,21 @@ pub(crate) struct ScrollState {
     /// 光标最近一次是用键盘移动的（打字、方向键），而不是鼠标点的：打字机模式只在这时把光标
     /// 所在的行滚到中间，点击、拖选时不滚动。
     pub(in crate::app) keyed: bool,
+    /// HarmonyOS inertial/overscroll physics.
+    #[cfg(target_env = "ohos")]
+    pub(in crate::app) ohos_scroll: ohos::OhosScroll,
+}
+
+impl App {
+    /// Whether an overscroll bounce animation is active.
+    pub(in crate::app) fn scroll_bounce_animating(&self) -> bool {
+        #[cfg(target_env = "ohos")]
+        {
+            self.scroll.ohos_scroll.bounce_active()
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            false
+        }
+    }
 }

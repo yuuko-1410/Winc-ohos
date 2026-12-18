@@ -840,6 +840,11 @@ impl App {
                     HeaderHit::New => self.new_terminal_tab(),
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
+                    HeaderHit::ConfigureFusion => {
+                        self.open_settings_target(crate::winc::SettingsTarget::Setting(
+                            crate::layout::Setting::FusionHost,
+                        ));
+                    }
                     HeaderHit::Position if self.aux_tab_shown_in_group(self.terminal.group_at) => {
                         let dock = self.terminal.group_dock(self.terminal.group_at);
                         if let Some(tab) = self.shown_aux_tab_in(dock) {

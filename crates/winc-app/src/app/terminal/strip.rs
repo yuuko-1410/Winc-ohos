@@ -3,7 +3,7 @@
 //! 动画参数与编辑区的标签栏相同。放不下时标签栏沿排列方向滚动；切换标签、
 //! 新建或关闭标签时滚到正在看的标签。
 
-use winit::event::KeyEvent;
+use crate::key_event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::super::animation::{Clock, EXIT_FADE, MODULE_FADE, Presence, TAB_SLIDE};

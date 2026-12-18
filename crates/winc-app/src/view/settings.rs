@@ -251,7 +251,9 @@ fn draw_nav_row(
         SettingsPage::Plugins => icons::package(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
-        SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
+        SettingsPage::Remote | SettingsPage::Fusion => {
+            icons::remote(frame, icon, p.text, layout.nav)
+        }
         SettingsPage::Ai => icons::sparkle(frame, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text, layout.nav),
@@ -1062,6 +1064,28 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         Setting::HostEnv(_) => (app.host_value(row.setting), ""),
         Setting::AddHostEnv => (None, t!("settings-host-env-placeholder")),
+        Setting::FusionHost => (
+            app.fusion_field_value(row.setting),
+            t!("settings-fusion-host-default"),
+        ),
+        Setting::FusionPort => (
+            app.fusion_field_value(row.setting),
+            t!("settings-fusion-port-default"),
+        ),
+        Setting::FusionUsername => (
+            app.fusion_field_value(row.setting),
+            t!("settings-fusion-username-placeholder"),
+        ),
+        Setting::FusionPassword => (
+            app.fusion_field_value(row.setting)
+                .filter(|password| !password.is_empty())
+                .map(|password| masked(&password)),
+            t!("settings-fusion-password-unset"),
+        ),
+        Setting::FusionRunOnConnect => (
+            app.fusion_field_value(row.setting),
+            t!("settings-fusion-run-on-connect-placeholder"),
+        ),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
         Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),

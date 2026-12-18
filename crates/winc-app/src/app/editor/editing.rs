@@ -778,14 +778,37 @@ impl App {
             focus if focus.is_field() => {
                 if let Some(content) = self.clipboard_text() {
                     self.edit_field(|field| field.insert(&content));
+                } else if self.clipboard.read_denied() {
+                    #[cfg(target_env = "ohos")]
+                    crate::request_ohos_clipboard_paste();
                 }
             }
-            Focus::Editor => self.paste_into_editor(),
+            Focus::Editor => {
+                if self.clipboard_text().is_none() && self.clipboard.read_denied() {
+                    #[cfg(target_env = "ohos")]
+                    crate::request_ohos_clipboard_paste();
+                } else {
+                    self.paste_into_editor();
+                }
+            }
             Focus::Tree => self.paste_into_tree(),
             Focus::Terminal => self.terminal_paste(),
             _ => {}
         }
 
+        self.request_redraw();
+    }
+
+    /// 把 ArkTS 从系统粘贴控件取得并授权的文本插入当前焦点。
+    pub(in crate::app) fn ohos_clipboard_text(&mut self, text: String) {
+        match self.focus {
+            Focus::Terminal => self.terminal_paste_text(text),
+            Focus::Editor => self.paste_text(text),
+            focus if focus.is_field() => {
+                self.edit_field(|field| field.insert(&text));
+            }
+            _ => {}
+        }
         self.request_redraw();
     }
 

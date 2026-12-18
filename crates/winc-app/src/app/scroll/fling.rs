@@ -27,6 +27,8 @@ pub(crate) struct Fling {
     velocity: (f32, f32),
     /// 上一次推进的时刻。
     at: Instant,
+    /// 是否按住 Shift 把竖直滚动当横向（鼠标滚轮）。
+    shift: bool,
 }
 
 /// 返回速度为 `velocity`（逻辑像素/秒）的惯性滚动经过 `elapsed` 后移动的距离（逻辑像素）与
@@ -67,6 +69,58 @@ impl App {
             origin,
             velocity,
             at: Instant::now(),
+            shift: false,
+        });
+        self.request_redraw();
+    }
+
+    /// Adds an impulse to the inertial scroll velocity (logical pixels/second).
+    ///
+    /// An existing fling for the same target/shift continues from its decayed velocity.
+    pub(in crate::app) fn impulse_fling(
+        &mut self,
+        origin: (f32, f32),
+        shift: bool,
+        impulse: (f32, f32),
+    ) {
+        let target = self.scroll_target_at(origin.0, origin.1);
+        if matches!(target, ScrollTarget::Nothing | ScrollTarget::Blocked) {
+            return;
+        }
+        let now = Instant::now();
+        let mut velocity = impulse;
+        if let Some(existing) = self.scroll.fling.take() {
+            if existing.target == target && existing.shift == shift {
+                let (_, remaining) = decay(
+                    existing.velocity,
+                    now.saturating_duration_since(existing.at),
+                );
+                velocity.0 += remaining.0;
+                velocity.1 += remaining.1;
+            }
+        }
+        let (vx, vy) = velocity;
+        let velocity = if vy.abs() >= vx.abs() {
+            (0.0, vy)
+        } else {
+            (vx, 0.0)
+        };
+        let speed = velocity.0.hypot(velocity.1);
+        if speed < MIN_FLING_SPEED {
+            return;
+        }
+        let velocity = if speed > 6000.0 {
+            let k = 6000.0 / speed;
+            (velocity.0 * k, velocity.1 * k)
+        } else {
+            velocity
+        };
+        self.scroll.fling = Some(Fling {
+            target,
+            origin,
+            velocity,
+            at: now,
+            shift,
         });
         self.request_redraw();
     }
@@ -85,9 +139,15 @@ impl App {
             return;
         }
         let (travel, velocity) = decay(fling.velocity, now.saturating_duration_since(fling.at));
-        let before = self.scroll_probe(target);
-        self.scroll_target_by(target, origin, false, travel);
-        let stuck = before.is_some() && self.scroll_probe(target) == before;
+        #[cfg(target_env = "ohos")]
+        let stuck =
+            self.ohos_scroll_target_by(target, origin, fling.shift, travel, Some(fling.velocity));
+        #[cfg(not(target_env = "ohos"))]
+        let stuck = {
+            let before = self.scroll_probe(target);
+            self.scroll_target_by(target, origin, fling.shift, travel);
+            before.is_some() && self.scroll_probe(target) == before
+        };
         let slow = velocity.0.hypot(velocity.1) < MIN_FLING_SPEED;
         self.scroll.fling = (!stuck && !slow).then_some(Fling {
             velocity,

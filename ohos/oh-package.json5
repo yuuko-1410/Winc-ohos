@@ -1,0 +1,6 @@
+{
+  "modelVersion": "26.0.0",
+  "description": "Winc HarmonyOS platform host",
+  "dependencies": {},
+  "devDependencies": {}
+}

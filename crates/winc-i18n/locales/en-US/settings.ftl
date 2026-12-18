@@ -1137,3 +1137,27 @@ settings-plugin-remembered-none = None
 settings-plugin-dialog-project = This Project
 settings-plugin-dialog-apply = Apply
 settings-plugin-dialog-palette = { $name }: { $title }
+
+## Fusion development engine
+
+settings-page-fusion = Fusion Development Engine
+settings-group-fusion-connection = Connection
+settings-group-fusion-startup = Startup
+settings-group-fusion-actions = Actions
+settings-fusion-host = IP address
+settings-fusion-host-desc = SSH address of the Fusion Development Engine (Linux subsystem), default 172.16.105.2
+settings-fusion-host-default = 172.16.105.2
+settings-fusion-port = Port
+settings-fusion-port-desc = SSH port of the Fusion Development Engine, default 22
+settings-fusion-port-default = 22
+settings-fusion-username = Username
+settings-fusion-username-desc = Username for signing in to the Linux subsystem
+settings-fusion-username-placeholder = e.g. yuuko
+settings-fusion-password = Password
+settings-fusion-password-desc = Password for the Linux subsystem, stored in the app's private config file
+settings-fusion-password-unset = Not set
+settings-fusion-run-on-connect = Command after connecting
+settings-fusion-run-on-connect-desc = Command to run after connecting and entering the project folder; leave empty to skip
+settings-fusion-run-on-connect-placeholder = Optional, e.g. cargo check
+settings-fusion-test = Test connection
+settings-fusion-test-desc = Test SSH connection and password authentication with the current settings; the result appears in the status bar

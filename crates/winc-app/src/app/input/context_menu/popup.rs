@@ -9,7 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
-use winit::event::{KeyEvent, MouseButton};
+use crate::key_event::KeyEvent;
+use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
 
 use winc_i18n::t;

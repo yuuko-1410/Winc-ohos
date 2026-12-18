@@ -240,6 +240,13 @@ impl Setting {
             S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => return None,
             // 令牌保存在系统凭据存储中，不写入配置文件。
             S::GithubToken => return None,
+            // 融合开发引擎的设置保存在单独的 ohos-terminal.conf 中。
+            S::FusionHost
+            | S::FusionPort
+            | S::FusionUsername
+            | S::FusionPassword
+            | S::FusionRunOnConnect
+            | S::FusionTest => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
         })
@@ -390,6 +397,12 @@ impl Setting {
             Setting::ReplaceTheme => t!("theme-import-replace"),
             Setting::CancelTheme => t!("common-cancel"),
             Setting::NewTheme(_) => t!("settings-theme-new"),
+            Setting::FusionHost => t!("settings-fusion-host"),
+            Setting::FusionPort => t!("settings-fusion-port"),
+            Setting::FusionUsername => t!("settings-fusion-username"),
+            Setting::FusionPassword => t!("settings-fusion-password"),
+            Setting::FusionRunOnConnect => t!("settings-fusion-run-on-connect"),
+            Setting::FusionTest => t!("settings-fusion-test"),
             Setting::TerminalShell => t!("settings-terminal-shell"),
             Setting::TerminalStartFolder => t!("settings-terminal-start-folder"),
             Setting::TerminalPosition => t!("settings-terminal-position"),

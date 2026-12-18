@@ -23,6 +23,7 @@ mod frame_log;
 mod gnome;
 mod icons;
 mod instance;
+mod key_event;
 mod keymap;
 #[cfg(target_os = "macos")]
 mod large_alloc;
@@ -66,7 +67,20 @@ use winc_editor::Editor;
 use winit::event_loop::EventLoop;
 
 use app::App;
+#[cfg(target_env = "ohos")]
+pub use app::ohos::{OhosHost, OhosSystemAction};
+#[cfg(target_env = "ohos")]
+mod ohos_fusion;
+#[cfg(target_env = "ohos")]
+pub use ohos_fusion::{
+    FusionConfig, configured as fusion_configured, config_path as fusion_config_path,
+    known_hosts_path as fusion_known_hosts_path, load as load_fusion_config,
+    request_clipboard_paste as request_ohos_clipboard_paste, save as save_fusion_config,
+    set_clipboard_request as set_ohos_clipboard_hook, set_files_dir as set_ohos_files_dir,
+};
 use bench::Bench;
+#[cfg(target_env = "ohos")]
+pub use cpui_render::Snapshot;
 use winc::{Envelope, Winc};
 
 /// 运行 winc：按命令行参数或上次的现场打开文件，创建窗口并运行事件循环，直到全部窗口关闭。
@@ -690,7 +704,7 @@ pub(crate) fn cjk_language() -> Option<&'static str> {
 /// 按系统语言设置推测编码时参考的地区。
 ///
 /// macOS 上向系统查询首选语言（从图形界面启动的应用没有 `LANG`），其他系统读取环境变量。
-fn set_encoding_region() {
+pub(crate) fn set_encoding_region() {
     #[cfg(target_os = "macos")]
     let language = crate::macos::preferred_language();
     #[cfg(not(target_os = "macos"))]
@@ -773,4 +787,21 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
 /// 按现场恢复。
 pub(crate) fn open_session_folder(editor: &mut Editor, session: &Session) -> bool {
     winc_backend::fs::is_dir(&session.folder) && editor.open_folder(&session.folder).is_ok()
+}
+
+#[cfg(target_env = "ohos")]
+static OHOS_WAKE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Installs the HarmonyOS host wake callback used by background workers.
+#[cfg(target_env = "ohos")]
+pub fn set_ohos_wake(wake: Box<dyn Fn() + Send + Sync>) {
+    let _ = OHOS_WAKE.set(wake);
+}
+
+/// Wakes the HarmonyOS host UI thread to process queued background work.
+#[cfg(target_env = "ohos")]
+pub fn ohos_wake() {
+    if let Some(wake) = OHOS_WAKE.get() {
+        wake();
+    }
 }

@@ -28,6 +28,8 @@ pub enum SettingsPage {
     Terminal,
     /// 远程：SSH 远程的选项；模块关闭时不列出。
     Remote,
+    /// 融合开发引擎：HarmonyOS 上默认终端连接的 Linux 子系统。
+    Fusion,
     /// AI：模型服务的地址、密钥、接口协议、调用的模型和超时时间。
     Ai,
     /// 模块：可选模块的开关。
@@ -51,7 +53,7 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 15] = [
+    pub const ALL: [SettingsPage; 16] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -62,6 +64,7 @@ impl SettingsPage {
         SettingsPage::Git,
         SettingsPage::Terminal,
         SettingsPage::Remote,
+        SettingsPage::Fusion,
         SettingsPage::Plugins,
         SettingsPage::Ai,
         SettingsPage::Modules,
@@ -75,6 +78,7 @@ impl SettingsPage {
             SettingsPage::Git => modules.git,
             SettingsPage::Terminal => modules.terminal,
             SettingsPage::Remote => modules.remote,
+            SettingsPage::Fusion => cfg!(target_env = "ohos"),
             SettingsPage::LanguageServices => modules.lsp,
             SettingsPage::Plugins => modules.plugins,
             _ => true,
@@ -95,6 +99,7 @@ impl SettingsPage {
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Remote => t!("settings-page-remote"),
+            SettingsPage::Fusion => t!("settings-page-fusion"),
             SettingsPage::Ai => t!("settings-page-ai"),
             SettingsPage::Modules => t!("settings-page-modules"),
             SettingsPage::Keys => t!("settings-page-keys"),
@@ -405,6 +410,25 @@ impl SettingsPage {
                     group(t!("settings-group-behavior"), behavior),
                 ]
             }
+            SettingsPage::Fusion => vec![
+                group(
+                    t!("settings-group-fusion-connection"),
+                    vec![
+                        S::FusionHost,
+                        S::FusionPort,
+                        S::FusionUsername,
+                        S::FusionPassword,
+                    ],
+                ),
+                group(
+                    t!("settings-group-fusion-startup"),
+                    vec![S::FusionRunOnConnect],
+                ),
+                group(
+                    t!("settings-group-fusion-actions"),
+                    vec![S::FusionTest],
+                ),
+            ],
             SettingsPage::Git => {
                 let mut groups = vec![
                     group(
@@ -814,6 +838,12 @@ impl Setting {
             | S::RemoteModule
             | S::LspModule
             | S::PluginsModule => SettingsPage::Modules,
+            S::FusionHost
+            | S::FusionPort
+            | S::FusionUsername
+            | S::FusionPassword
+            | S::FusionRunOnConnect
+            | S::FusionTest => SettingsPage::Fusion,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
             S::RemoteServerDir
             | S::RemoteEnv(_)

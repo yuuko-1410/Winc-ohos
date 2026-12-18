@@ -6,19 +6,29 @@
 //! 发帧按额度：伪终端的输出随到随解析，只有主程序给了额度、屏幕又变了的终端才发一帧，中间状态
 //! 直接跳过。
 
+#![allow(unsafe_code)]
+
+#[path = "helper/integration.rs"]
 mod integration;
+#[cfg(target_env = "ohos")]
+#[path = "helper/ohos_ssh.rs"]
+mod ohos_ssh;
 #[cfg(unix)]
+#[path = "helper/pty.rs"]
 mod pty;
 #[cfg(windows)]
 #[path = "helper/conpty.rs"]
 mod pty;
 #[cfg(any(windows, test))]
+#[path = "helper/python.rs"]
 mod python;
 
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io;
+#[cfg(windows)]
+use std::io::Write;
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -112,6 +122,12 @@ struct Tab {
     banner: bool,
     /// 保存最近输出的文件，见 [`ToHelper::Spawn`] 的 `record`。
     record: Option<PathBuf>,
+    /// 首次遇到 SSH 密码提示时自动输入的密码（仅 Unix，来自 `WINC_FUSION_PASSWORD`）。
+    #[cfg(unix)]
+    ssh_password: Option<Vec<u8>>,
+    /// 最近的输出片段，用于跨读取识别 SSH 密码提示。
+    #[cfg(unix)]
+    password_probe: Vec<u8>,
 }
 
 /// 已经关掉、等进程组退出的终端。
@@ -146,6 +162,12 @@ struct Helper {
     /// SIGCHLD 的自写管道。
     #[cfg(unix)]
     children: OwnedFd,
+    /// 读取主程序消息的描述符；辅助进程单独运行时是 stdin，原生子进程里是传入的连接。
+    #[cfg(unix)]
+    in_fd: RawFd,
+    /// 写给主程序消息的描述符；辅助进程单独运行时是 stdout，原生子进程里是传入的连接。
+    #[cfg(unix)]
+    out_fd: RawFd,
     /// 读 stdin 和伪终端共用的缓冲，长度见 [`READ_CHUNK`]。
     buf: Vec<u8>,
 }
@@ -157,20 +179,56 @@ struct Helper {
 /// 读 stdin、写 stdout、等描述符失败时返回对应的 `std::io::Error`。
 pub fn run() -> io::Result<()> {
     #[cfg(unix)]
-    pty::close_inherited_on_exec();
-    let mut helper = Helper {
-        tabs: BTreeMap::new(),
-        closing: Vec::new(),
-        decoder: Decoder::default(),
-        out: Vec::new(),
-        theme: None,
-        spawned: false,
-        #[cfg(unix)]
-        children: pty::child_signals()?,
-        buf: vec![0; READ_CHUNK],
-    };
+    let helper = Helper::new(0, 1)?;
     #[cfg(windows)]
-    pty::read_stdin_in_background();
+    let helper = Helper::new()?;
+    run_helper(helper)
+}
+
+/// 在已经打开的双向连接描述符上运行辅助进程（HarmonyOS 原生子进程内使用同一个描述符收发）。
+///
+/// # Errors
+///
+/// 创建信号管道、读写连接或等描述符失败时返回对应的 `std::io::Error`。
+#[cfg(target_env = "ohos")]
+pub fn run_on_fd(fd: RawFd) -> io::Result<()> {
+    run_helper(Helper::new(fd, fd)?)
+}
+
+impl Helper {
+    #[cfg(unix)]
+    fn new(in_fd: RawFd, out_fd: RawFd) -> io::Result<Self> {
+        pty::close_inherited_on_exec();
+        Ok(Self {
+            tabs: BTreeMap::new(),
+            closing: Vec::new(),
+            decoder: Decoder::default(),
+            out: Vec::new(),
+            theme: None,
+            spawned: false,
+            children: pty::child_signals()?,
+            in_fd,
+            out_fd,
+            buf: vec![0; READ_CHUNK],
+        })
+    }
+
+    #[cfg(windows)]
+    fn new() -> io::Result<Self> {
+        pty::read_stdin_in_background();
+        Ok(Self {
+            tabs: BTreeMap::new(),
+            closing: Vec::new(),
+            decoder: Decoder::default(),
+            out: Vec::new(),
+            theme: None,
+            spawned: false,
+            buf: vec![0; READ_CHUNK],
+        })
+    }
+}
+
+fn run_helper(mut helper: Helper) -> io::Result<()> {
     helper.send(&FromHelper::Hello {
         magic: MAGIC,
         version: VERSION,
@@ -232,9 +290,33 @@ impl Helper {
 
     fn flush(&mut self) -> io::Result<()> {
         if !self.out.is_empty() {
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(&self.out)?;
-            stdout.flush()?;
+            #[cfg(unix)]
+            {
+                let mut out = &self.out[..];
+                while !out.is_empty() {
+                    let n = unsafe {
+                        libc::write(
+                            self.out_fd,
+                            out.as_ptr().cast(),
+                            out.len(),
+                        )
+                    };
+                    if n > 0 {
+                        out = &out[n as usize..];
+                    } else {
+                        let error = io::Error::last_os_error();
+                        if error.kind() != io::ErrorKind::Interrupted {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(&self.out)?;
+                stdout.flush()?;
+            }
             self.out.clear();
             self.out.shrink_to(winc_pty::protocol::IDLE_BUFFER);
         }
@@ -289,7 +371,7 @@ impl Helper {
     #[cfg(unix)]
     fn turn(&mut self) -> io::Result<bool> {
         let mut fds = vec![
-            pollfd(0, libc::POLLIN),
+            pollfd(self.in_fd, libc::POLLIN),
             pollfd(self.children.as_raw_fd(), libc::POLLIN),
         ];
         let mut ids = Vec::new();
@@ -314,6 +396,7 @@ impl Helper {
         }
         // 子进程退出时 SIGCHLD 写入自管道：只在这时回收，不在每一轮对每个进程调用 `waitpid`。
         let children_exited = fds[1].revents != 0;
+        let mut check_exit = children_exited;
         if children_exited {
             pty::drain(fds[1].fd);
         }
@@ -331,10 +414,16 @@ impl Helper {
                         BACKGROUND_BUDGET
                     };
                     read_output(tab, &mut self.buf, budget);
+                    if tab.eof {
+                        check_exit = true;
+                    }
+                }
+                if fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                    check_exit = true;
                 }
             }
         }
-        if children_exited {
+        if check_exit {
             self.reap();
         }
         self.settle_closing();
@@ -384,6 +473,9 @@ impl Helper {
     /// stdin 结束（主程序退出了）或者数据不对时返回 `false`；读取失败时返回
     /// `std::io::Error`。
     fn read_messages(&mut self) -> io::Result<bool> {
+        #[cfg(unix)]
+        let n = pty::read_fd(self.in_fd, &mut self.buf)?;
+        #[cfg(windows)]
         let n = pty::read_stdin(&mut self.buf)?;
         if n == 0 {
             return Ok(false);
@@ -537,7 +629,114 @@ impl Helper {
             });
             return;
         }
+        let mut env = env;
+        let mut fusion_password = None;
+        if let Some(index) = env
+            .iter()
+            .position(|(key, _)| key.as_slice() == b"WINC_FUSION_PASSWORD".as_slice())
+        {
+            fusion_password = Some(env.remove(index).1);
+        }
+        #[cfg(target_env = "ohos")]
+        let remote_ssh = {
+            let take = |env: &mut Vec<(Vec<u8>, Vec<u8>)>, name: &[u8]| {
+                env.iter()
+                    .position(|(key, _)| key.as_slice() == name)
+                    .map(|index| env.remove(index).1)
+            };
+            take(&mut env, b"WINC_OHOS_SSH_HOST").map(|host| {
+                let port = take(&mut env, b"WINC_OHOS_SSH_PORT")
+                    .and_then(|value| String::from_utf8_lossy(&value).parse::<u16>().ok())
+                    .unwrap_or(22);
+                let user = take(&mut env, b"WINC_OHOS_SSH_USER")
+                    .map(|value| String::from_utf8_lossy(&value).into_owned())
+                    .unwrap_or_else(|| "root".to_owned());
+                let known_hosts = take(&mut env, b"WINC_OHOS_SSH_KNOWN_HOSTS")
+                    .map(|value| PathBuf::from(String::from_utf8_lossy(&value).into_owned()))
+                    .unwrap_or_default();
+                let password = fusion_password
+                    .as_ref()
+                    .map(|value| String::from_utf8_lossy(value).into_owned())
+                    .unwrap_or_default();
+                (
+                    String::from_utf8_lossy(&host).into_owned(),
+                    port,
+                    user,
+                    password,
+                    known_hosts,
+                )
+            })
+        };
+        #[cfg(target_env = "ohos")]
+        let ssh_password = if remote_ssh.is_some() {
+            None
+        } else {
+            fusion_password
+        };
+        #[cfg(all(unix, not(target_env = "ohos")))]
+        let ssh_password = fusion_password;
+        #[cfg(not(unix))]
+        let _ = fusion_password;
         let mut env = environment(env);
+        #[cfg(target_env = "ohos")]
+        if let Some((host, port, user, password, known_hosts)) = remote_ssh {
+            let command = args
+                .first()
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .unwrap_or_default();
+            match Pty::spawn_remote(
+                &host,
+                port,
+                &user,
+                &password,
+                &known_hosts,
+                &command,
+                size,
+            ) {
+                Ok(pty) => {
+                    let mut term = Terminal::new(
+                        usize::from(size.cols),
+                        usize::from(size.rows),
+                        scrollback as usize,
+                    );
+                    term.resize(size);
+                    term.set_theme(self.theme);
+                    restore_output(&mut term, replay, false);
+                    term.feed(banner);
+                    self.tabs.insert(
+                        id,
+                        Tab {
+                            term,
+                            pty: Some(pty),
+                            input: PendingInput::default(),
+                            credit: true,
+                            pasting: None,
+                            eof: false,
+                            unfed: Vec::new(),
+                            sync_since: None,
+                            process: None,
+                            process_checked: None,
+                            process_due: false,
+                            process_recheck: false,
+                            process_until: None,
+                            stopping: None,
+                            banner: !banner.is_empty(),
+                            record,
+                            ssh_password: None,
+                            password_probe: Vec::new(),
+                        },
+                    );
+                    self.spawned = true;
+                }
+                Err(error) => self.send(&FromHelper::Failed {
+                    tab: id,
+                    reason: StartFailure::Refused,
+                    program: "ssh".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+            return;
+        }
         let program = program
             .filter(|p| !p.is_empty())
             .or_else(|| {
@@ -638,6 +837,10 @@ impl Helper {
                         stopping: None,
                         banner: !banner.is_empty(),
                         record,
+                        #[cfg(unix)]
+                        ssh_password,
+                        #[cfg(unix)]
+                        password_probe: Vec::new(),
                     },
                 );
                 self.spawned = true;
@@ -1016,18 +1219,45 @@ fn feed_output(tab: &mut Tab, buf: &mut [u8], budget: usize) -> bool {
         }
     }
     let Some(pty) = &tab.pty else { return false };
+    #[cfg(unix)]
+    let mut send_password = false;
     while total < budget {
         // 一次读取不超过剩余的工作量，读到的输出基本都能在这一轮处理完，不必留到 `unfed`。
         let want = (budget - total).clamp(FEED_PIECE, buf.len());
         match pty.read(&mut buf[..want]) {
             Ok(0) => return true,
             Ok(n) => {
+                #[cfg(unix)]
+                if tab.ssh_password.is_some() {
+                    tab.password_probe.extend_from_slice(&buf[..n]);
+                    if tab.password_probe.len() > 256 {
+                        let cut = tab.password_probe.len() - 256;
+                        tab.password_probe.drain(..cut);
+                    }
+                    let prompt = tab
+                        .password_probe
+                        .iter()
+                        .map(u8::to_ascii_lowercase)
+                        .collect::<Vec<_>>();
+                    if prompt.windows(9).any(|window| window == b"password:") {
+                        if let Some(password) = tab.ssh_password.take() {
+                            tab.input.extend(&password);
+                            tab.input.extend(b"\n");
+                            send_password = true;
+                        }
+                        tab.password_probe.clear();
+                    }
+                }
                 let fed = feed(&mut tab.term, &buf[..n], &mut total, budget);
                 tab.unfed.extend_from_slice(&buf[fed..n]);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
+    }
+    #[cfg(unix)]
+    if send_password {
+        write_input(tab);
     }
     false
 }
@@ -1268,3 +1498,16 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests;
+
+
+/// Tests an SSH connection using the library backend (HarmonyOS settings page).
+#[cfg(target_env = "ohos")]
+pub fn test_ssh_connection(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    known_hosts: &std::path::Path,
+) -> (bool, String) {
+    ohos_ssh::test_connection(host, port, user, password, known_hosts)
+}

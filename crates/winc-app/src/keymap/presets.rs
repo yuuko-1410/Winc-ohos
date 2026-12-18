@@ -107,6 +107,14 @@ fn rows_bindings(rows: &[PresetRow], linux: &[PresetRow], os: Os) -> Vec<Binding
     for row in rows {
         let keys = match os {
             Os::Mac => row.mac,
+            // HarmonyOS 2-in-1 按桌面习惯同时支持 Ctrl+V 粘贴终端（仍保留未选中时的 Ctrl+C）。
+            Os::Linux
+                if cfg!(target_env = "ohos")
+                    && row.when == When::Terminal
+                    && matches!(row.action, Action::TerminalCopy | Action::TerminalPaste) =>
+            {
+                row.pc
+            }
             Os::Linux => linux
                 .iter()
                 .find(|l| l.action == row.action && l.when == row.when)

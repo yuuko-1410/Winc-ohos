@@ -13,13 +13,13 @@ use crate::app::animation::ease_out;
 /// 其他系统上鼠标滚轮滚动一格的距离（逻辑像素）。
 ///
 /// 依据 Wayland 的 `axis_value120`：一格记为 120，每单位合 1 逻辑像素。
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_env = "ohos")))]
 const WHEEL_NOTCH: f32 = 120.0;
 
 /// macOS 上鼠标滚轮一格滚动的行数，横向滚动时为字符数。
 ///
 /// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_env = "ohos"))]
 const WHEEL_LINES: u32 = 3;
 
 /// 按住 `Alt`（`⌥`）转动鼠标滚轮时每格滚动距离的倍数。
@@ -235,14 +235,48 @@ impl App {
         let target = self.scroll_target_at(origin.0, origin.1);
         // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
         self.settle_glide_of(target);
-        self.scroll.fling = None;
-        if self.wheel_glides(delta) && self.next_wheel_glide() {
-            self.start_wheel_glide((dx, dy));
-        } else {
+        #[cfg(target_env = "ohos")]
+        {
+            // HarmonyOS physics: mouse-wheel notches apply part of the distance immediately and
+            // add the rest as friction-decayed velocity; touchpad drags follow directly and
+            // carry release velocity into an inertial fling; hitting an edge rubber-bands the
+            // editor and springs back.
             let shift = self.wheel_shift(dx, line);
-            self.scroll_target_by(target, origin, shift, (dx, dy));
+            if line {
+                let immediate = 0.58;
+                self.ohos_scroll_target_by(
+                    target,
+                    origin,
+                    shift,
+                    (dx * immediate, dy * immediate),
+                    None,
+                );
+                let rate = 2.002_f32; // reciprocal of total travel per unit velocity for decay 0.998/ms
+                self.impulse_fling(
+                    origin,
+                    shift,
+                    (dx * (1.0 - immediate) * rate, dy * (1.0 - immediate) * rate),
+                );
+            } else if gesture {
+                self.ohos_scroll_target_by(target, origin, shift, (dx, dy), None);
+                self.ohos_record_scroll_sample((dx, dy), origin);
+            } else {
+                self.ohos_scroll_target_by(target, origin, shift, (dx, dy), None);
+            }
+            self.pace_wheel_frame();
+            return;
         }
-        self.pace_wheel_frame();
+        #[cfg(not(target_env = "ohos"))]
+        {
+            self.scroll.fling = None;
+            if self.wheel_glides(delta) && self.next_wheel_glide() {
+                self.start_wheel_glide((dx, dy));
+            } else {
+                let shift = self.wheel_shift(dx, line);
+                self.scroll_target_by(target, origin, shift, (dx, dy));
+            }
+            self.pace_wheel_frame();
+        }
     }
 
     /// 是否把竖直滚动按横向处理：按住 `Shift` 转动鼠标滚轮。
@@ -293,18 +327,18 @@ impl App {
                 self.fonts.terminal_line_height * 3.0,
             );
         }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_env = "ohos"))]
         {
             #[cfg(windows)]
             let (rows, chars) = crate::windows::wheel_scroll_amounts();
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_env = "ohos"))]
             let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
             let line = self.fonts.line_height;
             let page = (self.layout.text.h - line).max(line);
             let y = rows.map_or(page, |rows| rows as f32 * line);
             (chars as f32 * self.metrics.cell, y)
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_env = "ohos")))]
         {
             (WHEEL_NOTCH, WHEEL_NOTCH)
         }
@@ -318,12 +352,12 @@ impl App {
     fn next_wheel_glide(&self) -> bool {
         #[cfg(any(target_os = "macos", windows))]
         let follows_refresh = self.frame.display_link.is_some();
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(target_env = "ohos")]
+        let follows_refresh = true;
+        #[cfg(not(any(target_os = "macos", windows, target_env = "ohos")))]
         let follows_refresh = false;
-        follows_refresh
-            && self.smooth_scrolling()
-            && self.window.handle.is_some()
-            && self.animations_on()
+        let has_surface = cfg!(target_env = "ohos") || self.window.handle.is_some();
+        follows_refresh && self.smooth_scrolling() && has_surface && self.animations_on()
     }
 
     /// 鼠标滚轮是否平滑滚动（`editor.smoothScrolling`，没写时为是）。

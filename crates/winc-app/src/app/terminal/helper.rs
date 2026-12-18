@@ -117,6 +117,16 @@ impl App {
     /// 终端标签在握手以后、知道面板尺寸时再建
     /// （[`App::sync_terminal`]）。
     pub(super) fn start_terminal(&mut self) {
+        #[cfg(target_env = "ohos")]
+        {
+            let usable = crate::fusion_configured().is_some();
+            if !usable {
+                self.terminal.configure_fusion = true;
+                self.terminal.error = Some(winc_i18n::t!("terminal-fusion-configure").into());
+                return;
+            }
+            self.terminal.configure_fusion = false;
+        }
         self.detect_terminal_shells();
         if self.terminal.client.is_some() {
             return;
@@ -126,18 +136,26 @@ impl App {
             self.terminal.error = Some(winc_i18n::t!("terminal-needs-conpty").into());
             return;
         }
-        let Some(path) = helper_path() else {
-            eprintln!("winc: 未找到 winc-pty（开发环境下请先运行 cargo build -p winc-pty）");
-            self.terminal.error = Some(winc_i18n::t!("terminal-helper-missing").into());
-            return;
-        };
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {
                 let _ = proxy.send_event(UserEvent::Terminal);
             }
+            #[cfg(target_env = "ohos")]
+            crate::ohos_wake();
         };
-        match Client::start(&path, wake) {
+        #[cfg(target_env = "ohos")]
+        let started = Client::start_ohos(wake);
+        #[cfg(not(target_env = "ohos"))]
+        let started = {
+            let Some(path) = helper_path() else {
+                eprintln!("winc: 未找到 winc-pty（开发环境下请先运行 cargo build -p winc-pty）");
+                self.terminal.error = Some(winc_i18n::t!("terminal-helper-missing").into());
+                return;
+            };
+            Client::start(&path, wake)
+        };
+        match started {
             Ok(client) => {
                 client.send(&ToHelper::Theme(theme_colors(&self.terminal_palette())));
                 self.terminal.client = Some(client);
@@ -149,6 +167,17 @@ impl App {
                     Some(winc_i18n::t!("terminal-helper-start-failed", error = error));
             }
         }
+    }
+
+    /// 融合终端配置保存后重新启动尚未启动的终端。
+    #[cfg(target_env = "ohos")]
+    pub(in crate::app) fn ohos_apply_terminal_config(&mut self) {
+        self.terminal.configure_fusion = false;
+        if self.terminal.client.is_none() {
+            self.terminal.error = None;
+            self.start_terminal();
+        }
+        self.request_redraw();
     }
 
     /// 把等着发出去的新尺寸发出去（上一个尺寸的帧回来了，或者等待时间已到）；返回下一次
@@ -1047,6 +1076,7 @@ impl App {
     clippy::disallowed_methods,
     reason = "只访问本机：辅助进程与主程序在同一目录"
 )]
+#[cfg(not(target_env = "ohos"))]
 fn helper_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("WINC_PTY") {
         return Some(path.into());
@@ -1188,6 +1218,13 @@ pub(super) fn launch(
             .or_else(|| own.as_deref().and_then(super::shells::program_path));
         return remote_launch(&at, integration, ready, shell.as_deref(), host);
     }
+    #[cfg(target_env = "ohos")]
+    if let Some(config) = crate::load_fusion_config()
+        && config.usable()
+        && let Some(launch) = fusion_launch(&config, &cwd)
+    {
+        return launch;
+    }
     // Windows 上 `/` 开头的目录来自 WSL 中的 shell，不是 Windows 程序可用的工作目录。
     let cwd = if windows && cwd.first() == Some(&b'/') {
         Vec::new()
@@ -1225,6 +1262,27 @@ pub(super) fn launch(
         login: false,
         cwd: Vec::new(),
     }
+}
+
+/// 返回 OHOS 上默认连接融合开发引擎子系统的终端启动方式。
+///
+/// 真正的 SSH 连接由辅助进程里的 SSH 库完成；这里只提供远端命令，连接参数经环境变量传递。
+#[cfg(target_env = "ohos")]
+fn fusion_launch(config: &crate::FusionConfig, cwd: &[u8]) -> Option<Launch> {
+    let dir = winc_pty::scripts::single_quoted(&config.remote_dir(cwd));
+    let mut remote = format!("cd {dir} && ");
+    let run = config.run_on_connect.trim();
+    if !run.is_empty() {
+        remote.push_str(run);
+        remote.push_str(" && ");
+    }
+    remote.push_str("exec $SHELL -l");
+    Some(Launch {
+        program: Some(b"winc-ohos-ssh".to_vec()),
+        args: vec![remote.into_bytes()],
+        login: false,
+        cwd: Vec::new(),
+    })
 }
 
 /// 返回在远端主机上的目录 `at` 新建终端时的启动方式：在本机的终端里运行 `ssh`，登录后进入该目录并换
@@ -1386,6 +1444,42 @@ pub(super) fn environment(
     }
     if let Some(editor) = editor {
         env.push((b"GIT_EDITOR".to_vec(), editor.into_bytes()));
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        env.retain(|(k, _)| k != b"HOME" && k != b"PATH" && k != b"SHELL");
+        env.push((b"HOME".to_vec(), b"/storage/Users/currentUser".to_vec()));
+        env.push((b"SHELL".to_vec(), b"/system/usr/bin/zsh".to_vec()));
+        let path = b"/system/usr/bin:/system/bin:/storage/Users/currentUser/.harmonybrew/bin:/storage/Users/currentUser/.harmonybrew/sbin:/storage/Users/currentUser/.local/bin:/storage/Users/currentUser/usr/local/bin:/data/app/bin:/data/service/hnp/bin:/usr/bin:/bin";
+        env.push((b"PATH".to_vec(), path.to_vec()));
+        if let Some(config) = crate::load_fusion_config()
+            && config.usable()
+        {
+            env.push((
+                b"WINC_OHOS_SSH_HOST".to_vec(),
+                config.host.trim().as_bytes().to_vec(),
+            ));
+            env.push((
+                b"WINC_OHOS_SSH_PORT".to_vec(),
+                config.port_or_default().into_bytes(),
+            ));
+            env.push((
+                b"WINC_OHOS_SSH_USER".to_vec(),
+                config.username.trim().as_bytes().to_vec(),
+            ));
+            if let Some(known) = crate::fusion_known_hosts_path() {
+                env.push((
+                    b"WINC_OHOS_SSH_KNOWN_HOSTS".to_vec(),
+                    known.to_string_lossy().into_owned().into_bytes(),
+                ));
+            }
+            if !config.password.is_empty() {
+                env.push((
+                    b"WINC_FUSION_PASSWORD".to_vec(),
+                    config.password.as_bytes().to_vec(),
+                ));
+            }
+        }
     }
     if !prompt {
         env.push((b"WINC_PROMPT".to_vec(), b"0".to_vec()));

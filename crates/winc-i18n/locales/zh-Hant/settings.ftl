@@ -1117,3 +1117,27 @@ settings-plugin-remembered-none = 無
 settings-plugin-dialog-project = 此專案
 settings-plugin-dialog-apply = 套用
 settings-plugin-dialog-palette = { $name }：{ $title }
+
+## 融合開發引擎
+
+settings-page-fusion = 融合開發引擎
+settings-group-fusion-connection = 連線
+settings-group-fusion-startup = 啟動
+settings-group-fusion-actions = 操作
+settings-fusion-host = IP 位址
+settings-fusion-host-desc = 融合開發引擎（Linux 子系統）的 SSH 位址，預設 172.16.105.2
+settings-fusion-host-default = 172.16.105.2
+settings-fusion-port = 連接埠
+settings-fusion-port-desc = 融合開發引擎的 SSH 連接埠，預設 22
+settings-fusion-port-default = 22
+settings-fusion-username = 使用者名稱
+settings-fusion-username-desc = 登入 Linux 子系統的使用者名稱
+settings-fusion-username-placeholder = 例如 yuuko
+settings-fusion-password = 密碼
+settings-fusion-password-desc = 登入 Linux 子系統的密碼，儲存在應用程式私有設定檔中
+settings-fusion-password-unset = 未設定
+settings-fusion-run-on-connect = 連線後命令
+settings-fusion-run-on-connect-desc = 連線成功並進入專案目錄後執行的命令，可留空
+settings-fusion-run-on-connect-placeholder = 可選，例如 cargo check
+settings-fusion-test = 測試連線
+settings-fusion-test-desc = 使用目前設定測試 SSH 連線與密碼驗證，結果顯示在狀態列

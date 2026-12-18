@@ -574,6 +574,7 @@ impl App {
             || self.scroll.wheel.glide.is_some()
             || !self.scroll.pane_glides.is_empty()
             || self.scroll.fling.is_some()
+            || self.scroll_bounce_animating()
             || self.scroll_input_live()
             || self.overlays.picker.motion.is_some()
             || self.preview.pdf.zoom_motion.is_some()

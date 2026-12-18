@@ -684,6 +684,10 @@ impl App {
             Setting::AddAiHeader | Setting::AddRemoteEnv | Setting::AddHostEnv => {
                 return self.settings_start_editing(setting);
             }
+            Setting::FusionTest => {
+                self.fusion_test();
+                return;
+            }
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),

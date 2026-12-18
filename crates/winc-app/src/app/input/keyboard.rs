@@ -10,9 +10,9 @@ pub use ime::ImeState;
 
 use std::time::Instant;
 
-use winit::event::{ElementState, KeyEvent};
+use crate::key_event::KeyEvent;
+use winit::event::ElementState;
 use winit::keyboard::{Key, KeyLocation, NamedKey, PhysicalKey};
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use winc_core::Selection;
 use winc_editor::{Command, EntryKind, segment_name};
@@ -78,6 +78,11 @@ impl App {
     fn key_pressed(&mut self, event: &KeyEvent) {
         self.track_tap(&event.logical_key, event.state, event.repeat);
         if event.state != ElementState::Pressed {
+            return;
+        }
+        // 输入法组字期间，编辑文字和移动候选的按键属于输入法；即使某个平台把它们也作为
+        // 普通按键送进来，也不能让终端/编辑区/输入框在组字文字下面再执行一次。
+        if self.ime_composing() && is_ime_composition_key(&event.logical_key) {
             return;
         }
         if self.lsp_tip_key(event) {
@@ -346,8 +351,7 @@ impl App {
         physical: PhysicalKey,
         location: KeyLocation,
     ) -> Option<Stroke> {
-        let composing = !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty();
-        if composing && *key == Key::Named(NamedKey::Process) {
+        if self.ime_composing() && *key == Key::Named(NamedKey::Process) {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)
@@ -1386,6 +1390,30 @@ impl App {
         }
         self.request_redraw();
     }
+}
+
+/// 输入法组字时由输入法处理的编辑/候选键。
+///
+/// 退格和删除修改组字文字，方向键与翻页/行首行尾在候选间移动，回车确认候选，Esc 取消组字。
+/// Tab 不在其中：它仍留给 Winc 走焦或缩进。
+pub(in crate::app) fn is_ime_composition_key(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            NamedKey::Backspace
+                | NamedKey::Delete
+                | NamedKey::Escape
+                | NamedKey::Enter
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::Home
+                | NamedKey::End
+                | NamedKey::PageUp
+                | NamedKey::PageDown
+        )
+    )
 }
 
 /// `key` 是否为单独的修饰键。

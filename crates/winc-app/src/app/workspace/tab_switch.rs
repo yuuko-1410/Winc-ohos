@@ -153,7 +153,7 @@ impl App {
     ///
     /// 回车切换，`Esc` 关闭；`Tab`、下方向键选向更早使用的，`Shift+Tab`、上方向键反向。其余
     /// 按键不交给下层，避免在选择期间改动文档。
-    pub(in crate::app) fn tab_switch_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+    pub(in crate::app) fn tab_switch_key(&mut self, event: &crate::key_event::KeyEvent) -> bool {
         if self.tab_switch.list.is_none() {
             return false;
         }
@@ -175,7 +175,7 @@ impl App {
     /// 按键是否为切换标签页的快捷键：是时返回方向（`true` 为选向更早使用的），否则返回 `None`。
     ///
     /// 按编辑区的范围查找：列表打开期间，从哪个区域打开的都按同一组键移动。
-    fn switch_key(&self, key: &Key, event: &winit::event::KeyEvent) -> Option<bool> {
+    fn switch_key(&self, key: &Key, event: &crate::key_event::KeyEvent) -> Option<bool> {
         let base = self.key_base(event);
         let stroke = self.stroke_of(key, &base, event.physical_key, event.location)?;
         let table = keymap::current();

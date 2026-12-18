@@ -174,6 +174,8 @@ impl App {
                 fling: None,
                 wheel: Default::default(),
                 keyed: false,
+                #[cfg(target_env = "ohos")]
+                ohos_scroll: Default::default(),
             },
             jumps: crate::app::editor::Jumps {
                 name_hint: None,

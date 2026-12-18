@@ -339,7 +339,7 @@ impl App {
     /// 回车、`↓` 回到列表，其余交给输入框。
     pub(in crate::app) fn on_key_log_field(
         &mut self,
-        event: &winit::event::KeyEvent,
+        event: &crate::key_event::KeyEvent,
         base: &str,
         cmd: bool,
     ) {

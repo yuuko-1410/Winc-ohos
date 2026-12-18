@@ -19,13 +19,12 @@ use winc_editor::{Command, Document, DocumentId, ModalPattern};
 use winc_i18n::t;
 use winc_vim::{Clipboard, Input, Message, Mode, Place, Prompt, Query, Shared, Vim, VisualKind};
 
+use crate::key_event::KeyEvent;
 pub(in crate::app) use command::VimFind;
 pub(crate) use command::VimList;
 use host::{Clip, Deferred, DocHost, View, visible_lines};
 use preview::{PreviewView, preview_row};
-use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use crate::app::{App, Focus, PromptKind};
 use cpui_render::Rect;

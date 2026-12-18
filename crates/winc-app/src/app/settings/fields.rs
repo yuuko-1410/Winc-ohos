@@ -22,6 +22,17 @@ impl App {
             None if setting == Setting::GithubToken => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
+            None if matches!(
+                setting,
+                Setting::FusionHost
+                    | Setting::FusionPort
+                    | Setting::FusionUsername
+                    | Setting::FusionPassword
+                    | Setting::FusionRunOnConnect
+            ) =>
+            {
+                self.fusion_field_value(setting)
+            }
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
             None if setting == Setting::LatexPath => self.config.latex_path.clone(),
@@ -34,7 +45,9 @@ impl App {
         };
         // 输入密钥和机密设置时以圆点代替明文，输入框从空白开始。
         let mut field = match setting {
-            Setting::AiApiKey | Setting::GithubToken => TextField::masked(),
+            Setting::AiApiKey | Setting::GithubToken | Setting::FusionPassword => {
+                TextField::masked()
+            }
             _ if self.plugin_value_secret(setting).is_some() => TextField::masked(),
             _ if self.plugin_value_multiline(setting) => TextField::multiline(),
             _ => TextField::default(),
@@ -132,6 +145,21 @@ impl App {
                 self.settings.error = None;
                 self.set_focus(Focus::Settings);
                 self.set_terminal_shell(value);
+            }
+            None if matches!(
+                setting,
+                Setting::FusionHost
+                    | Setting::FusionPort
+                    | Setting::FusionUsername
+                    | Setting::FusionPassword
+                    | Setting::FusionRunOnConnect
+            ) =>
+            {
+                self.settings.editing = None;
+                self.settings.editing_original = None;
+                self.settings.error = None;
+                self.set_focus(Focus::Settings);
+                self.fusion_set_field(setting, value);
             }
             // 地址无效时留在输入框中并说明原因，配置不变。
             None if setting == Setting::Proxy => {

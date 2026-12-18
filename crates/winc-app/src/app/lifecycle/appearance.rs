@@ -324,6 +324,37 @@ pub(crate) fn font_set(config: &Config) -> FontSet {
         .then(crate::cjk_language)
         .flatten()
         .map(str::to_owned);
+    // HarmonyOS has no fontconfig and CPUI's Unix fallback does not scan /system/fonts.
+    // Supply the system fonts explicitly when the config did not name any.
+    #[cfg(target_env = "ohos")]
+    {
+        let existing = |path: &str| {
+            Path::new(path)
+                .is_file()
+                .then(|| FontSpec::Path(path.into()))
+        };
+        if fonts.ui.is_empty() {
+            fonts.ui = [
+                "/system/fonts/HarmonyOS_Sans_SC.ttf",
+                "/system/fonts/HarmonyOS_Sans.ttf",
+            ]
+            .into_iter()
+            .filter_map(existing)
+            .collect();
+        }
+        if fonts.mono.is_empty() {
+            fonts.mono = [
+                "/system/fonts/NotoSansMono[wdth,wght].ttf",
+                "/system/fonts/HarmonyOS_Sans_SC.ttf",
+            ]
+            .into_iter()
+            .filter_map(existing)
+            .collect();
+        }
+        if fonts.cjk_language.is_none() {
+            fonts.cjk_language = Some("zh-CN".to_owned());
+        }
+    }
     // 终端未单独配置字体时字体组为空，使用编辑区的字体。
     let terminal = FontStack::monospaced(terminal).weight(FontWeight(terminal_font_weight(config)));
     let terminal = fonts.add(terminal);

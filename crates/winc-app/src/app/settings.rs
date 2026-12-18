@@ -12,6 +12,7 @@ pub(in crate::app) mod diagnostics;
 mod fields;
 mod fonts;
 mod formatters;
+mod fusion;
 mod headers;
 mod host;
 mod import_theme;

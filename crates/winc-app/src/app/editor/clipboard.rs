@@ -13,6 +13,9 @@ use winc_preview::image::Pixels;
 #[cfg(any(windows, test))]
 mod dib;
 
+#[cfg(all(not(test), target_env = "ohos"))]
+mod ohos;
+
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
     /// 已经是 PNG。
@@ -45,8 +48,20 @@ impl ClipImage {
 #[derive(Default)]
 pub(crate) struct Clipboard {
     /// 系统剪贴板，首次使用时才初始化。
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_env = "ohos")))]
     system: Option<arboard::Clipboard>,
+    /// HarmonyOS fallback when reading the system pasteboard is unavailable (permission denied).
+    #[cfg(all(not(test), target_env = "ohos"))]
+    local_text: Option<String>,
+    /// 上一次读取剪贴板是否被权限拒绝（HarmonyOS）。
+    #[cfg(all(not(test), target_env = "ohos"))]
+    read_denied: bool,
+    /// HarmonyOS fallback HTML.
+    #[cfg(all(not(test), target_env = "ohos"))]
+    local_html: Option<String>,
+    /// HarmonyOS fallback file list.
+    #[cfg(all(not(test), target_env = "ohos"))]
+    local_files: Vec<PathBuf>,
     /// 测试中代替系统剪贴板的文本。
     #[cfg(test)]
     pub copied: Option<String>,
@@ -116,7 +131,12 @@ impl ImageTicket {
             winc_editor::paste::encode_png(width, height, &pixels.rgba)
                 .map_or(ImageWrite::Failed, ImageWrite::Png)
         }
-        #[cfg(not(any(test, target_os = "macos")))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let _ = pixels;
+            ImageWrite::Failed
+        }
+        #[cfg(all(not(test), not(target_os = "macos"), not(target_env = "ohos")))]
         {
             // 序号只在交给 arboard 之前核对：arboard 编码 PNG 期间（耗时与像素数成正比）复制的
             // 内容仍可能被图片覆盖。
@@ -151,7 +171,7 @@ impl Clipboard {
     /// Linux 上剪贴板的内容由进程内最后一个 arboard 实例提供：先创建本窗口的实例，后台线程中
     /// 的实例用完释放后内容仍然保留。
     pub(in crate::app) fn image_ticket(&mut self) -> ImageTicket {
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         self.system();
         let at = self.writes.fetch_add(1, Ordering::AcqRel) + 1;
         let writes = Arc::clone(&self.writes);
@@ -205,7 +225,13 @@ impl Clipboard {
         {
             self.copied.clone()
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let (direct, denied) = ohos::text_with_status();
+            self.read_denied = denied;
+            direct.or_else(|| self.local_text.clone())
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()?.get_text().ok()
         }
@@ -217,7 +243,11 @@ impl Clipboard {
         {
             self.copied_html.clone()
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            ohos::html().or_else(|| self.local_html.clone())
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()?.get().html().ok()
         }
@@ -241,10 +271,32 @@ impl Clipboard {
             self.copied_image = None;
             true
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let written = ohos::set_text(&text);
+            if written {
+                self.local_text = Some(text);
+                self.local_html = None;
+                self.local_files.clear();
+            }
+            written
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()
                 .is_some_and(|system| system.set_text(text).is_ok())
+        }
+    }
+
+    /// 上一次读取剪贴板是否因为权限被拒绝（HarmonyOS）。
+    pub(in crate::app) fn read_denied(&self) -> bool {
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            self.read_denied
+        }
+        #[cfg(not(all(not(test), target_env = "ohos")))]
+        {
+            false
         }
     }
 
@@ -261,7 +313,16 @@ impl Clipboard {
         {
             self.copied_files.clone()
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let files = ohos::files();
+            if files.is_empty() {
+                self.local_files.clone()
+            } else {
+                files
+            }
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()
                 .and_then(|system| system.get().file_list().ok())
@@ -292,7 +353,17 @@ impl Clipboard {
             self.copied_files = paths.to_vec();
             true
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let written = ohos::set_files(paths);
+            if written {
+                self.local_files = paths.to_vec();
+                self.local_text = None;
+                self.local_html = None;
+            }
+            written
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()
                 .is_some_and(|system| system.set().file_list(paths).is_ok())
@@ -308,7 +379,12 @@ impl Clipboard {
             self.primary = Some(text);
             true
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let _ = text;
+            false
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             use arboard::{LinuxClipboardKind, SetExtLinux};
             let primary = |system: &mut arboard::Clipboard| {
@@ -354,7 +430,16 @@ impl Clipboard {
                 }
             }
         }
-        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            None
+        }
+        #[cfg(all(
+            not(test),
+            not(target_env = "ohos"),
+            not(target_os = "macos"),
+            not(windows)
+        ))]
         {
             let image = self.system()?.get_image().ok()?;
             Some(ClipImage::Rgba {
@@ -381,7 +466,16 @@ impl Clipboard {
         {
             crate::windows::clipboard_has_image()
         }
-        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            false
+        }
+        #[cfg(all(
+            not(test),
+            not(target_env = "ohos"),
+            not(target_os = "macos"),
+            not(windows)
+        ))]
         {
             self.system()
                 .is_some_and(|system| system.get_image().is_ok())
@@ -389,7 +483,7 @@ impl Clipboard {
     }
 
     /// 返回系统剪贴板，首次调用时创建；创建失败时返回 `None`。
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_env = "ohos")))]
     fn system(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.system.is_none() {
             self.system = arboard::Clipboard::new().ok();

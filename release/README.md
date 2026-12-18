@@ -22,6 +22,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on th
 | `release/linux/` | `package.sh` (AppImage and deb), the glibc baseline (`baseline.*`), pinned packaging tools, desktop entry and AppRun |
 | `release/linux/arch/` | Arch package recipe, repository staging and installer template |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `signpath.ps1`, `verify.ps1`, installer templates |
+| `release/ohos/` | `package.sh` (signed HarmonyOS arm64 HAP; requires the HarmonyOS SDK and signing profile in `ohos/`) |
 | `release/common/` | Shared by all platforms: version, build config, update signing, remote servers, asset staging, publication |
 
 ## Version and source
@@ -89,6 +90,7 @@ version (see below). Neither needs a repository Variable.
 | Linux ARM64 | `linux-arm64.AppImage`, `linux-arm64.deb`, `linux-arm64.rpm` |
 | Windows x86_64 | `windows-x64-setup.exe`, `windows-x64.msi`, `windows-x64-portable.zip` |
 | Windows ARM64 | `windows-arm64-setup.exe`, `windows-arm64.msi`, `windows-arm64-portable.zip` |
+| HarmonyOS arm64 | `ohos-arm64.hap` (built locally/self-hosted with `release/ohos/package.sh`) |
 
 All packages include the terminal helper. They do not include the remote servers, the programs
 Winc uploads to an SSH host. The **Remote servers** jobs build them once for every host system, each

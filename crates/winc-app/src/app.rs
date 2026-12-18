@@ -14,6 +14,8 @@ mod hover;
 mod input;
 mod lifecycle;
 pub(crate) mod lsp;
+#[cfg(target_env = "ohos")]
+pub mod ohos;
 pub(crate) mod plugins;
 pub(crate) mod preview;
 mod release_notes;

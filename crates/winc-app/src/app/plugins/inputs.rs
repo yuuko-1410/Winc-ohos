@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::key_event::KeyEvent;
 use winc_config::Json;
 use winc_config::plugin::{self, Input, InputType};
 use winc_i18n::t;
-use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::contributions::PluginCommand;

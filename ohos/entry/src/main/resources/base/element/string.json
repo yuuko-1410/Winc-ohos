@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Winc HarmonyOS host"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Runs Winc on HarmonyOS"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Winc"
+    },
+    {
+      "name": "file_access_persist_reason",
+      "value": "Keep access to files and folders you opened so they can be restored on the next launch"
+    }
+  ]
+}

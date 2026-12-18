@@ -144,3 +144,6 @@ terminal-split-group = { $count ->
    *[other] { $count } terminals
 }
 terminal-git-editor-new-only = Open terminals keep their previous git editor
+
+terminal-fusion-configure = Configure the Fusion Development Engine
+terminal-fusion-configure-action = Open Settings

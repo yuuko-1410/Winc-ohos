@@ -23,12 +23,15 @@ pub const FALLBACK_SHELL: &[u8] = b"/bin/sh";
 /// 家目录对应的环境变量名（`HOME`；Windows 上改用 `USERPROFILE`）。
 pub const HOME: &[u8] = b"HOME";
 
-/// 一个伪终端和在其中的进程组。
+/// 一个伪终端和在其中的进程组，或一个库实现的 SSH 远端终端。
 pub struct Pty {
-    /// 主端的描述符，读写和改尺寸都通过它。
+    /// 主端的描述符（远端终端为连接到 SSH 线程的套接字），读写都通过它。
     master: OwnedFd,
-    /// 子进程（shell）的进程号；该子进程也是会话和进程组的首进程。
+    /// 子进程（shell）的进程号；远端终端为 0。
     pid: libc::pid_t,
+    /// 远端 SSH 的控制通道；本地终端为 `None`。
+    #[cfg(target_env = "ohos")]
+    remote: Option<super::ohos_ssh::RemoteHandle>,
 }
 
 /// 要启动的程序及其参数、工作目录、环境和伪终端尺寸。
@@ -224,7 +227,41 @@ impl Pty {
             return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(errno)));
         }
         set_flags(master.as_raw_fd(), false, true)?;
-        Ok(Pty { master, pid })
+        Ok(Pty {
+            master,
+            pid,
+            #[cfg(target_env = "ohos")]
+            remote: None,
+        })
+    }
+
+    /// 启动由 SSH 库实现的远端终端：认证由后台线程完成，字节通过套接字与终端协议互通。
+    #[cfg(target_env = "ohos")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_remote(
+        host: &str,
+        port: u16,
+        user: &str,
+        password: &str,
+        known_hosts: &std::path::Path,
+        command: &str,
+        size: Size,
+    ) -> io::Result<Pty> {
+        let (master, remote) = super::ohos_ssh::spawn(
+            host,
+            port,
+            user,
+            password,
+            known_hosts,
+            command,
+            size.cols,
+            size.rows,
+        )?;
+        Ok(Pty {
+            master,
+            pid: 0,
+            remote: Some(remote),
+        })
     }
 
     /// 读程序的输出。
@@ -265,15 +302,25 @@ impl Pty {
         }
     }
 
-    /// 改尺寸，内核给前台进程组发 SIGWINCH。
+    /// 改尺寸；本地终端由内核给前台进程组发 SIGWINCH，远端终端通知 SSH 通道。
     pub fn resize(&self, size: Size) {
+        #[cfg(target_env = "ohos")]
+        if let Some(remote) = &self.remote {
+            remote.resize(size.cols, size.rows);
+            return;
+        }
         let size = winsize(size);
         // SAFETY: TIOCSWINSZ 读一个 winsize，指向本地变量。
         unsafe { libc::ioctl(self.fd(), libc::TIOCSWINSZ, &size) };
     }
 
-    /// 挂断：给 shell 和它的进程组发 SIGHUP。
+    /// 挂断：本地终端给 shell 和它的进程组发 SIGHUP，远端终端关闭 SSH 通道。
     pub fn hang_up(&self) {
+        #[cfg(target_env = "ohos")]
+        if let Some(remote) = &self.remote {
+            remote.close();
+            return;
+        }
         self.signal(libc::SIGHUP);
     }
 
@@ -283,6 +330,11 @@ impl Pty {
     ///
     /// 这时进程号又有了进程（[`taken_over`]）就不发：进程组已经散了，号码给了别的程序。
     pub fn kill(&self, reaped: bool) {
+        #[cfg(target_env = "ohos")]
+        if let Some(remote) = &self.remote {
+            remote.close();
+            return;
+        }
         if reaped {
             if !taken_over(self.pid, None) {
                 self.signal_group_only(libc::SIGKILL);
@@ -294,6 +346,12 @@ impl Pty {
 
     /// 给整个进程组和 shell 自身发信号（shell 是会话首进程，进程组号就是它的 pid）。
     pub fn signal(&self, signal: libc::c_int) {
+        #[cfg(target_env = "ohos")]
+        if let Some(remote) = &self.remote {
+            let _ = signal;
+            remote.close();
+            return;
+        }
         // SAFETY: `self.pid` 是 `fork` 返回的子进程号，为正数，取负后表示发给整个进程组，不会是
         // 发给所有进程的 -1；`kill` 只发信号、不访问内存。进程组已经不存在时调用失败，可以忽略。
         unsafe {
@@ -306,12 +364,21 @@ impl Pty {
     ///
     /// 只发给进程组：shell 的 pid 回收后可能已经给了别的进程，不能再单独发给它。
     pub fn hang_up_group(&self) {
+        #[cfg(target_env = "ohos")]
+        if self.remote.is_some() {
+            return;
+        }
         self.signal_group_only(libc::SIGHUP);
     }
 
     /// 只给 shell 的进程组发信号，不单独发给 shell（用于 shell 已经回收以后，原因同
     /// [`Self::hang_up_group`]）。
     pub fn signal_group_only(&self, signal: libc::c_int) {
+        #[cfg(target_env = "ohos")]
+        if self.remote.is_some() {
+            let _ = signal;
+            return;
+        }
         signal_group(self.pid, signal);
     }
 
@@ -319,6 +386,10 @@ impl Pty {
     ///
     /// 被信号杀掉时退出码是 128 加信号编号。
     pub fn try_wait(&self) -> Option<i32> {
+        #[cfg(target_env = "ohos")]
+        if let Some(remote) = &self.remote {
+            return remote.exit();
+        }
         let mut status = 0;
         // SAFETY: 只回收 `fork` 返回的这一个子进程，`status` 指向本地变量。
         let pid = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
@@ -339,6 +410,10 @@ impl Pty {
     /// shell 开着作业控制时前台程序在自己的进程组里，[`Self::signal`] 发不到，因此单独查询；
     /// 前台就是 shell 自己、或查不到时返回 `None`。
     pub fn foreground_group(&self) -> Option<libc::pid_t> {
+        #[cfg(target_env = "ohos")]
+        if self.remote.is_some() {
+            return None;
+        }
         // SAFETY: tcgetpgrp 只查询，主端描述符有效。
         let pgid = unsafe { libc::tcgetpgrp(self.fd()) };
         (pgid > 0 && pgid != self.pid).then_some(pgid)
@@ -346,6 +421,10 @@ impl Pty {
 
     /// 返回前台进程组的组长（进程号，名字）；没有前台进程组或查不到名字时返回 `None`。
     pub fn foreground(&self) -> Option<(libc::pid_t, String)> {
+        #[cfg(target_env = "ohos")]
+        if self.remote.is_some() {
+            return None;
+        }
         // SAFETY: tcgetpgrp 只查询，主端描述符有效。
         let pgid = unsafe { libc::tcgetpgrp(self.fd()) };
         if pgid <= 0 {
@@ -356,6 +435,10 @@ impl Pty {
 
     /// 返回这个终端的会话号：shell 是会话首进程，会话号就是它的进程号。
     pub fn session(&self) -> Pid {
+        #[cfg(target_env = "ohos")]
+        if self.remote.is_some() {
+            return 0;
+        }
         self.pid
     }
 
@@ -633,9 +716,18 @@ pub fn poll(fds: &mut [libc::pollfd], timeout: i32) -> io::Result<usize> {
 ///
 /// 读取失败时返回对应的 `std::io::Error`；stdin 结束时返回 `Ok(0)`。
 pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
+    read_fd(0, buf)
+}
+
+/// 从指定描述符读一次（`poll` 报告可读之后才调用，不会阻塞）。
+///
+/// # Errors
+///
+/// 读取失败时返回对应的 `std::io::Error`；读到结束时返回 `Ok(0)`。
+pub fn read_fd(fd: RawFd, buf: &mut [u8]) -> io::Result<usize> {
     loop {
         // SAFETY: 缓冲区来自切片，长度如实给出。
-        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
         if n >= 0 {
             return Ok(n as usize);
         }

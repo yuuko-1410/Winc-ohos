@@ -1120,3 +1120,27 @@ settings-plugin-remembered-none = 无
 settings-plugin-dialog-project = 此项目
 settings-plugin-dialog-apply = 应用
 settings-plugin-dialog-palette = { $name }：{ $title }
+
+## 融合开发引擎
+
+settings-page-fusion = 融合开发引擎
+settings-group-fusion-connection = 连接
+settings-group-fusion-startup = 启动
+settings-group-fusion-actions = 操作
+settings-fusion-host = IP 地址
+settings-fusion-host-desc = 融合开发引擎（Linux 子系统）的 SSH 地址，默认 172.16.105.2
+settings-fusion-host-default = 172.16.105.2
+settings-fusion-port = 端口
+settings-fusion-port-desc = 融合开发引擎的 SSH 端口，默认 22
+settings-fusion-port-default = 22
+settings-fusion-username = 用户名
+settings-fusion-username-desc = 登录 Linux 子系统的用户名
+settings-fusion-username-placeholder = 例如 yuuko
+settings-fusion-password = 密码
+settings-fusion-password-desc = 登录 Linux 子系统的密码，保存在应用私有配置文件中
+settings-fusion-password-unset = 未设置
+settings-fusion-run-on-connect = 连接后命令
+settings-fusion-run-on-connect-desc = 连接成功并进入项目目录后执行的命令，可留空
+settings-fusion-run-on-connect-placeholder = 可选，例如 cargo check
+settings-fusion-test = 测试连接
+settings-fusion-test-desc = 使用当前设置测试 SSH 连接和密码认证，结果显示在状态栏

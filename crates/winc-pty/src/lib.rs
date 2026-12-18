@@ -6,7 +6,13 @@
 //! - [`width`]：一个字符占几格，主程序绘制格子时必须采用同一套宽度。
 //! - [`input`]、[`client`]：编码按键与粘贴，启动辅助进程并收发消息。
 
+extern crate self as winc_pty;
+
 mod host;
+/// 终端辅助进程的事件循环；HarmonyOS 原生子进程复用同一套实现。
+#[cfg(target_env = "ohos")]
+#[path = "helper.rs"]
+pub mod helper;
 pub mod protocol;
 pub mod scripts;
 pub mod term;
